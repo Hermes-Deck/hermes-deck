@@ -63,6 +63,33 @@ var i18nText = typeof module === "object" && module.exports ? require("./i18n").
     };
   }
 
+  /**
+   * Whether a click at (x, y) landed on the picture itself. The lightbox <img> fills its whole stage and fits the
+   * picture inside with object-fit: contain, so the element is larger than what is drawn: the bands beside or above
+   * a picture belong to the element but are "outside the picture" to the eye. `rect`: the element's box; `natural`:
+   * the picture's own size (unknown while loading: then the whole element counts).
+   */
+  function insidePicture(rect, natural, x, y) {
+    if (!rect || !(rect.width > 0) || !(rect.height > 0)) return false;
+    if (x < rect.left || y < rect.top || x > rect.left + rect.width || y > rect.top + rect.height) return false;
+    const nw = natural && natural.width, nh = natural && natural.height;
+    if (!(nw > 0) || !(nh > 0)) return true;
+    const scale = Math.min(rect.width / nw, rect.height / nh);
+    const w = nw * scale, hh = nh * scale;
+    const left = rect.left + (rect.width - w) / 2, top = rect.top + (rect.height - hh) / 2;
+    return x >= left && x <= left + w && y >= top && y <= top + hh;
+  }
+
+  /** A click in the lightbox `root` that should close it: anywhere but the picture itself and the controls. */
+  function closesLightbox(e, img) {
+    const t = e && e.target;
+    if (!t) return false;
+    if (typeof t.closest === "function" && t.closest("button, a, video")) return false;
+    if (t !== img) return true;
+    const rect = typeof img.getBoundingClientRect === "function" ? img.getBoundingClientRect() : null;
+    return !insidePicture(rect, { width: img.naturalWidth, height: img.naturalHeight }, e.clientX, e.clientY);
+  }
+
   function create(ctx) {
     const { h, deck, mark, cleanErr, HF } = ctx;
     const doc = ctx.document || (typeof document !== "undefined" ? document : null);
@@ -171,15 +198,16 @@ var i18nText = typeof module === "object" && module.exports ? require("./i18n").
         : null;
       const img = h("img", { class: "lb-img", alt: item.name, draggable: "false", src: item.url });
       const stage = h("div", { class: "lb-stage" }, img);
+      // Save sits right above the picture's name; a click anywhere but the picture and the controls closes, like X
       const root = h(
         "div",
         { class: "lightbox", role: "dialog", "aria-modal": "true", "aria-label": i18nText("media.lightbox", { name: item.name }) },
-        h("div", { class: "lb-bar" }, status, save, close),
+        h("div", { class: "lb-bar" }, close),
         stage,
-        h("p", { class: "lb-cap" }, item.name)
+        h("div", { class: "lb-foot" }, save ? h("div", { class: "lb-actions" }, save, status) : null, h("p", { class: "lb-cap" }, item.name))
       );
       root.addEventListener("click", (e) => {
-        if (e.target === root || e.target === stage) closeLightbox();
+        if (closesLightbox(e, img)) closeLightbox();
       });
       root.addEventListener("keydown", (e) => {
         if (e.key === "Escape") {
@@ -188,7 +216,7 @@ var i18nText = typeof module === "object" && module.exports ? require("./i18n").
           closeLightbox();
         } else if (e.key === "Tab") {
           e.preventDefault();
-          const f = [save, close].filter(Boolean);
+          const f = [close, save].filter(Boolean);
           f[(f.indexOf(doc.activeElement) + (e.shiftKey ? f.length - 1 : 1)) % f.length].focus();
         }
       });
@@ -363,7 +391,7 @@ var i18nText = typeof module === "object" && module.exports ? require("./i18n").
     return { strip, echo, imageTile, videoTile, videos, openLightbox, closeLightbox, cache, request, pending: () => ({ inflight: inflight.size, queued: queue.length, active }) };
   }
 
-  const api = { create, createCache, CACHE_BYTES, CACHE_ENTRIES, MAX_LOADS, VIDEO_AUTO, VIDEO_KEEP };
+  const api = { create, createCache, insidePicture, closesLightbox, CACHE_BYTES, CACHE_ENTRIES, MAX_LOADS, VIDEO_AUTO, VIDEO_KEEP };
   if (typeof window !== "undefined") window.DeckMediaPreview = Object.freeze(api);
   if (typeof module === "object" && module.exports) module.exports = api;
 })();

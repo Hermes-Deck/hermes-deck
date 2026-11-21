@@ -409,12 +409,15 @@ var i18nLocale = typeof module === "object" && module.exports ? require("./i18n"
       const root = h(
         "div",
         { class: "lightbox", role: "dialog", "aria-modal": "true", "aria-label": i18nText("U0846") , "data-i18n-aria-label": "U0846"},
-        h("div", { class: "lb-bar" }, status, save, close),
+        h("div", { class: "lb-bar" }, close),
         stage,
-        m.text ? h("p", { class: "lb-cap" }, m.text.length > 300 ? `${m.text.slice(0, 300)}…` : m.text) : null
+        // Save sits right above the caption (media-preview.js draws the Hermes lightbox the same way)
+        h("div", { class: "lb-foot" }, h("div", { class: "lb-actions" }, save, status), m.text ? h("p", { class: "lb-cap" }, m.text.length > 300 ? `${m.text.slice(0, 300)}…` : m.text) : null)
       );
       root.addEventListener("click", (e) => {
-        if (e.target === root || e.target === stage) closeLightbox();
+        // anywhere but the picture itself and the controls closes, like X
+        const MP = window.DeckMediaPreview;
+        if (MP ? MP.closesLightbox(e, img) : e.target === root || e.target === stage) closeLightbox();
       });
       root.addEventListener("keydown", (e) => {
         if (e.key === "Escape") {
@@ -423,7 +426,7 @@ var i18nLocale = typeof module === "object" && module.exports ? require("./i18n"
         } else if (e.key === "Tab") {
           // keep focus inside the dialog
           e.preventDefault();
-          const f = [save, close];
+          const f = [close, save];
           f[(f.indexOf(document.activeElement) + (e.shiftKey ? f.length - 1 : 1)) % f.length].focus();
         }
       });

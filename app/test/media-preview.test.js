@@ -253,7 +253,11 @@ test("C: the lightbox is a modal dialog: Esc closes and returns focus, Tab stays
   assert.equal(root.attrs.role, "dialog");
   assert.equal(root.attrs["aria-modal"], "true");
   assert.equal(root.attrs["aria-label"], "Picture: a.png");
-  const [saveBtn, closeBtn] = find(root, (n) => n.tag === "button");
+  const [closeBtn, saveBtn] = find(root, (n) => n.tag === "button");
+  const foot = find(root, (n) => cls(n, "lb-foot"))[0];
+  assert.deepEqual(foot.kids.map((k) => k.attrs.class), ["lb-actions", "lb-cap"], "Save sits right above the name");
+  assert.equal(find(foot, (n) => n === saveBtn).length, 1);
+  assert.equal(find(find(root, (n) => cls(n, "lb-bar"))[0], (n) => n.tag === "button").length, 1, "the top bar holds only X");
   assert.equal(world.active, closeBtn, "focus moves into the dialog");
   let prevented = 0;
   root.listeners.keydown({ key: "Tab", shiftKey: false, preventDefault: () => prevented++ });
@@ -266,6 +270,38 @@ test("C: the lightbox is a modal dialog: Esc closes and returns focus, Tab stays
   root.listeners.keydown({ key: "Escape", preventDefault: () => prevented++, stopPropagation() {} });
   assert.equal(root.isConnected, false);
   assert.equal(world.active, opener, "focus goes back to what opened it");
+});
+
+test("C: a click anywhere but the picture itself and the controls closes the lightbox, like X", () => {
+  // a 400x400 element showing a 200x100 picture: the picture is the middle 400x200 band
+  const rect = { left: 100, top: 50, width: 400, height: 400 };
+  const pic = { width: 200, height: 100 };
+  assert.equal(preview.insidePicture(rect, pic, 300, 250), true);
+  assert.equal(preview.insidePicture(rect, pic, 300, 100), false, "the band above the picture");
+  assert.equal(preview.insidePicture(rect, pic, 300, 400), false, "the band below");
+  assert.equal(preview.insidePicture(rect, { width: 100, height: 200 }, 120, 250), false, "the band beside a tall picture");
+  assert.equal(preview.insidePicture(rect, { width: 0, height: 0 }, 300, 100), true, "still loading: the element counts");
+  assert.equal(preview.insidePicture(rect, pic, 50, 250), false);
+
+  const open = () => {
+    const { mp } = setup({ image: async () => ({ ok: false }) });
+    const root = mp.openLightbox({ name: "a.png", url: "data:image/png;base64,AAAA", save: async () => ({ name: "a.png" }) });
+    const img = find(root, (n) => n.tag === "img")[0];
+    Object.assign(img, { naturalWidth: 200, naturalHeight: 100, getBoundingClientRect: () => rect });
+    return { root, img };
+  };
+  const inButton = { closest: (sel) => (sel.includes("button") ? {} : null) };
+  for (const [what, target, at, closes] of [
+    ["the backdrop", (r) => r.root, [10, 10], true],
+    ["the caption", (r) => find(r.root, (n) => cls(n, "lb-cap"))[0], [300, 480], true],
+    ["the band above the picture", (r) => r.img, [300, 100], true],
+    ["the picture", (r) => r.img, [300, 250], false],
+    ["a control", () => inButton, [0, 0], false],
+  ]) {
+    const r = open();
+    r.root.listeners.click({ target: target(r), clientX: at[0], clientY: at[1] });
+    assert.equal(r.root.isConnected, !closes, what);
+  }
 });
 
 test("C: the echo of a just-sent message shows the tray previews", () => {

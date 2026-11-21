@@ -34,28 +34,28 @@ test("A: web links, relative targets, protocol-relative targets and code blocks 
 });
 
 test("A: a link to a path that is a ref anyway keeps its kind and gains the link", () => {
-  const [r] = extractFileRefs("Here: ![chart](/srv/out/chart.png \"the chart\") and `/srv/out/chart.png`.");
-  assert.deepEqual([r.path, r.quiet, r.link, r.embed], ["/srv/out/chart.png", false, "/srv/out/chart.png", true]);
-  const [m] = extractFileRefs("MEDIA:/srv/out/a.png\n![a](/srv/out/a.png)");
+  const [r] = extractFileRefs("Here: ![chart](/data/out/chart.png \"the chart\") and `/data/out/chart.png`.");
+  assert.deepEqual([r.path, r.quiet, r.link, r.embed], ["/data/out/chart.png", false, "/data/out/chart.png", true]);
+  const [m] = extractFileRefs("MEDIA:/data/out/a.png\n![a](/data/out/a.png)");
   assert.deepEqual([m.media, m.quiet, m.embed], [true, false, true]);
 });
 
 test("A: the page gets the link target it already has in the text, a ref and a name, never another path", () => {
   const offers = new FileOffers();
-  const out = offers.collect("s1", { role: "assistant", text: `![image](${LINK})\n[cat-jump.mp4](${LINK2})\nMEDIA:/srv/out/a.png` });
+  const out = offers.collect("s1", { role: "assistant", text: `![image](${LINK})\n[cat-jump.mp4](${LINK2})\nMEDIA:/data/out/a.png` });
   assert.deepEqual(out.map((o) => Object.keys(o).sort()), [["media", "name", "ref"], ["embed", "link", "media", "name", "quiet", "ref"], ["link", "media", "name", "quiet", "ref"]]);
   assert.deepEqual(out.map((o) => o.name), ["a.png", "content", "cat-jump.mp4"]);
   assert.equal(offers.pathOf("s1", out[1].ref), LINK);
-  assert.ok(!JSON.stringify(out).includes("/srv/out"), "an offered path stays in main");
+  assert.ok(!JSON.stringify(out).includes("/data/out"), "an offered path stays in main");
 });
 
 test("A: a link target is named by its label, then by the host; an offered path names itself", () => {
   const offers = new FileOffers();
-  const [plain, img, clip] = offers.collect("s1", { role: "assistant", text: `![image](${LINK})\n[cat-jump.mp4](${LINK2})\nMEDIA:/srv/out/a.png` });
+  const [plain, img, clip] = offers.collect("s1", { role: "assistant", text: `![image](${LINK})\n[cat-jump.mp4](${LINK2})\nMEDIA:/data/out/a.png` });
   assert.equal(offers.nameOf("s1", img.ref, LINK, "generated-1.png"), "generated-1.png");
   assert.equal(offers.nameOf("s1", img.ref, LINK, ""), "content");
   assert.equal(offers.nameOf("s1", clip.ref, LINK2, "stored-name.mp4"), "cat-jump.mp4");
-  assert.equal(offers.nameOf("s1", plain.ref, "/srv/out/a.png", "other.png"), "a.png");
+  assert.equal(offers.nameOf("s1", plain.ref, "/data/out/a.png", "other.png"), "a.png");
   offers.clear();
   assert.equal(offers.nameOf("s1", img.ref, LINK, "generated-1.png"), "content");
 });
@@ -117,7 +117,7 @@ function setup(file) {
 
 test("C: a picture the agent offered with MEDIA: is a thumbnail, not a chip", async () => {
   const { HF, calls } = setup({ info: () => ({ size: 900, name: "a.png" }) });
-  const m = { role: "assistant", id: 7, text: "MEDIA:/srv/out/a.png", files: [{ ref: "0000000000000001", name: "a.png", media: true }] };
+  const m = { role: "assistant", id: 7, text: "MEDIA:/data/out/a.png", files: [{ ref: "0000000000000001", name: "a.png", media: true }] };
   assert.equal(find(HF.chips(m, WHERE), (n) => cls(n, "mthumb-ph")).length, 1);
   await tick();
   const strip = HF.chips(m, WHERE);

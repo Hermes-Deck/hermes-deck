@@ -6,6 +6,7 @@ The desktop app, relay and Hermes plugin share one version number.
 
 ## [Unreleased]
 
+- Picture viewer (Hermes and Telegram chats): a click anywhere outside the picture closes it, like **X**; before, only the narrow margin around the picture did, and the empty bands beside a tall or wide picture did nothing. **Save** moved from the top right corner to right above the picture's name, and the top bar holds only **X**.
 - Hermes chats: a picture the agent sent is a thumbnail that opens the lightbox, and a video (MP4/MOV, WebM, Ogg) plays in the chat above its file chip, instead of only a chip to download. A clip up to 24 MB loads by itself; a longer one (up to 96 MB) loads on **Load video**; anything bigger, or a file that turns out not to be a picture or video, stays a download chip.
 - Hermes chats: an agent that also answers through another chat app writes that app's file links (`![image](/api/v1/files/<id>/content)`, `[clip.mp4](/api/...)`), which showed in the Deck as the bare word "image" or the file name. When the host lists the file behind such a link in the profile's `deck-links.json` (see the plugin README, "Link map"), the Deck now draws the picture or the video player where the link stands, and other linked files get a download chip. The link must still stand in a reply of that session and the file passes the usual download checks. Needs the updated Hermes plugin and a gateway restart; with an older plugin such links stay text.
 
