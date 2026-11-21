@@ -6,6 +6,9 @@ The desktop app, relay and Hermes plugin share one version number.
 
 ## [Unreleased]
 
+- Hermes chats: a picture the agent sent is a thumbnail that opens the lightbox, and a video (MP4/MOV, WebM, Ogg) plays in the chat above its file chip, instead of only a chip to download. A clip up to 24 MB loads by itself; a longer one (up to 96 MB) loads on **Load video**; anything bigger, or a file that turns out not to be a picture or video, stays a download chip.
+- Hermes chats: an agent that also answers through another chat app writes that app's file links (`![image](/api/v1/files/<id>/content)`, `[clip.mp4](/api/...)`), which showed in the Deck as the bare word "image" or the file name. When the host lists the file behind such a link in the profile's `deck-links.json` (see the plugin README, "Link map"), the Deck now draws the picture or the video player where the link stands, and other linked files get a download chip. The link must still stand in a reply of that session and the file passes the usual download checks. Needs the updated Hermes plugin and a gateway restart; with an older plugin such links stay text.
+
 ## [1.3.0] - 2026-11-17
 
 - Model picker: **Speed** for the current chat. On a model Hermes offers a fast tier for (Anthropic fast mode on the Opus models that take it, OpenAI priority processing) the popover shows **Normal**, **Fast** and, where the provider publishes it, **Ultrafast**; the model token shows the tier while it is on. It is Hermes' own `/fast` for this session only (the profile-wide setting is never written), absent on models without a fast tier and in Telegram chats. The provider bills a fast tier at a higher rate. Needs this version's Hermes plugin on the host (reinstall, then restart the gateway).

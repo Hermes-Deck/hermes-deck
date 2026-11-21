@@ -1167,6 +1167,74 @@ def _db_messages(profile, sid, limit, offset):
     return sessions._with_db(profile, read, read_only=True)
 
 
+# --- file links: a link the agent wrote that stands for a file on this host --------------------------------------
+# An agent that answers through another chat frontend hands a file over as that frontend's link (for example
+# `![image](/api/v1/files/<id>/content)`), which names nothing the Deck could read. Whatever delivers such files on
+# this host (a Hermes plugin of that profile) may list them in <profile home>/deck-links.json:
+#     {"<link exactly as written in the reply>": {"path": "/abs/file/on/this/host", "name": "shown-name.png"}}
+# (a bare string is the path). deck.file_read / deck.file_grant then serve the listed file for that link. Nothing else
+# changes: the link must still stand in an assistant message of the session, and the listed file passes every check
+# an offered path does (denylist, regular file, no final symlink, size caps, the pin). The map only translates.
+LINKS_FILE = "deck-links.json"
+LINKS_MAX_BYTES = 4 * 1024 * 1024
+_links_cache, _links_lock = {}, threading.Lock()        # map file -> ((mtime_ns, size), {link: (path, name)})
+
+
+def profile_home(profile):
+    """The Hermes home of a profile name ("default" is the root itself)."""
+    from hermes_constants import get_default_hermes_root
+    root = Path(get_default_hermes_root())
+    return root if profile == "default" else root / "profiles" / profile
+
+
+def _link_name(value):
+    if not isinstance(value, str):
+        return None
+    name = os.path.basename(value.replace("\\", "/")).strip()
+    if not name or name in (".", "..") or len(name) > 255 or re.search(r"[\x00-\x1f\x7f]", name):
+        return None
+    return name
+
+
+def load_links(file):
+    """{link: (path, name or None)} of one map file; {} when it is missing, too big or not the expected shape."""
+    file = str(file)
+    try:
+        info = os.stat(file)
+    except OSError:
+        return {}
+    stamp = (info.st_mtime_ns, info.st_size)
+    with _links_lock:
+        cached = _links_cache.get(file)
+    if cached is not None and cached[0] == stamp:
+        return cached[1]
+    links = {}
+    try:
+        if statmod.S_ISREG(info.st_mode) and info.st_size <= LINKS_MAX_BYTES:
+            with open(file, "r", encoding="utf-8") as handle:
+                raw = json.load(handle)
+            for link, entry in (raw.items() if isinstance(raw, dict) else ()):
+                target = entry.get("path") if isinstance(entry, dict) else entry
+                if (isinstance(link, str) and _FILE_PATH.fullmatch(link)
+                        and isinstance(target, str) and target.startswith("/") and _FILE_PATH.fullmatch(target)):
+                    links[link] = (target, _link_name(entry.get("name")) if isinstance(entry, dict) else None)
+    except (OSError, ValueError):
+        links = {}
+    with _links_lock:
+        _links_cache[file] = (stamp, links)
+        while len(_links_cache) > 32:
+            _links_cache.pop(next(iter(_links_cache)))
+    return links
+
+
+def link_target(profile, link, home=None):
+    """(host path, display name or None) the profile's link map lists for `link`, else None."""
+    try:
+        return load_links((profile_home(profile) if home is None else Path(home)) / LINKS_FILE).get(link)
+    except Exception:
+        return None
+
+
 class ReadBudget:
     """Calls and bytes one control connection may spend on deck.file_read in a rolling window (deck.file_grant
     spends calls only: its bytes go through the relay, not this connection)."""
@@ -1188,8 +1256,10 @@ class FileReader:
     """deck.file_read and deck.file_grant: authorization against the session transcript and the path checks (one
     shared authorize()), then one chunk read (read) or one download ticket for the relay (grant)."""
 
-    def __init__(self, load_messages=None, roots=None, clock=time.monotonic, spool=None, stream_max=None, wall_ms=None):
+    def __init__(self, load_messages=None, roots=None, clock=time.monotonic, spool=None, stream_max=None, wall_ms=None,
+                 links=None):
         self.load, self.roots, self.clock = load_messages or _db_messages, roots, clock
+        self.links = links or link_target               # (profile, offered text) -> (host path, name) | None
         self.grants, self.lock = OrderedDict(), threading.Lock()
         # deck.file_grant: the spool (default upload_dir() at call time), the cap (default download_max() at call time)
         self.spool, self.stream_max = (Path(spool) if spool is not None else None), stream_max
@@ -1236,11 +1306,15 @@ class FileReader:
         denied = FileError(4080, "Hermes Deck cannot download this file")
         if not path.startswith("/"):
             raise denied
+        # A link the profile's map lists stands for its file (see LINKS_FILE). `path` stays the offered text: it is
+        # what the transcript must hold and what the grant is keyed by; `target` is what is opened and checked.
+        listed = self.links(profile, path)
+        target = listed[0] if listed else path
         try:
-            if stat_is_link(path):
+            if stat_is_link(target):
                 raise denied
-            real = os.path.realpath(path)
-            if file_refusal(path if path == os.path.normpath(path) else os.path.normpath(path), self.roots) or file_refusal(real, self.roots):
+            real = os.path.realpath(target)
+            if file_refusal(target if target == os.path.normpath(target) else os.path.normpath(target), self.roots) or file_refusal(real, self.roots):
                 raise denied
             fd = os.open(real, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0))
         except FileError:
@@ -1286,6 +1360,11 @@ class FileReader:
             os.close(fd)
             raise
 
+    def name_of(self, profile, path, real):
+        """The name a download is shown under: the one the link map gives a listed link, else the file's own."""
+        listed = self.links(profile, path)
+        return ((listed[1] if listed else None) or os.path.basename(real))[:255]
+
     def read(self, params):
         sid, path, profile = self.check(params)
         fd, info, real = self.authorize(sid, path, profile, FILE_SIZE_MAX, params["offset"])
@@ -1294,7 +1373,7 @@ class FileReader:
             data = os.pread(fd, min(params["length"], info.st_size - offset), offset)
         finally:
             os.close(fd)
-        return {"name": os.path.basename(real)[:255], "size": info.st_size, "mtime": info.st_mtime, "offset": offset,
+        return {"name": self.name_of(profile, path, real), "size": info.st_size, "mtime": info.st_mtime, "offset": offset,
                 "length": len(data), "eof": offset + len(data) >= info.st_size, "data": base64.b64encode(data).decode("ascii")}
 
     @staticmethod
@@ -1318,7 +1397,9 @@ class FileReader:
                                            now_ms=self.wall_ms())
         finally:
             os.close(fd)
-        return {"id": ticket["id"], "name": ticket["name"], "size": info.st_size, "mtime": info.st_mtime}
+        listed = self.links(profile, path)
+        return {"id": ticket["id"], "name": (listed[1] if listed else None) or ticket["name"], "size": info.st_size,
+                "mtime": info.st_mtime}
 
 
 def stat_is_link(path):

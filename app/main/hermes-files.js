@@ -2,8 +2,9 @@
 // Files the agent offers in a Hermes session, and their download to this computer.
 //
 // The agent names a file by its absolute path on the Hermes host: as `MEDIA:/abs/path` (Hermes' own delivery
-// convention), as a backticked absolute path, or as a plain absolute path with a file extension standing on its own
-// in a message. This module:
+// convention), as a backticked absolute path, as a plain absolute path with a file extension standing on its own
+// in a message, or as the target of a Markdown link or image (`![alt](/abs/target)`, the form an agent writes for
+// another chat frontend; the host serves it only when it knows the file behind that link). This module:
 //   - extractFileRefs(text): the references in ONE assistant message (main parses them; the page only ever
 //     receives and sends back paths main has seen, see FileOffers);
 //   - FileOffers: which paths main has parsed out of which session, bounded. A download of anything else is refused
@@ -50,8 +51,12 @@ const TRAIL = /[.,;:!?)\]}>*_'"]+$/;
  *   `/abs/dir/name.ext`     (inline code; needs a file extension so `/usr/bin` is not a download)
  *   /abs/dir/name.ext       (plain text: the same rule, no spaces, and it must start a word, so the path part of a
  *                            URL, a relative path or `~/x` is not one)
- * Returns [{path, name, media, quiet}] (media: the agent used MEDIA:, so the chip stays visible even when the file
- * is gone; quiet: only a plain-text mention, shown once the host confirmed the file). Text from the user, tools or the system is never passed in here (see FileOffers.collect).
+ *   ![alt](/abs/target)     (a Markdown image or link whose target is an absolute path and not a URL: no file
+ *   [label](/abs/target)     extension needed, because another frontend's file link has none)
+ * Returns [{path, name, media, quiet, link?, embed?, label?}] (media: the agent used MEDIA:, so the chip stays
+ * visible even when the file is gone; quiet: only a plain-text mention or a link target, shown once the host
+ * confirmed the file; link: the Markdown target as written; embed: written as an image; label: a link label that is
+ * a file name). Text from the user, tools or the system is never passed in here (see FileOffers.collect).
  */
 function extractFileRefs(text) {
   const src = unfenced(typeof text === "string" ? text.slice(0, 200000) : "");
@@ -102,6 +107,20 @@ function extractFileRefs(text) {
     }
     if (plausiblePath(p, { needExt: true })) add(p, false, true);
   }
+  // A Markdown image or link with an absolute path as its target. The label is kept when it is a file name: a
+  // frontend's link ("/api/v1/files/<id>/content") says nothing about the file, its label often does.
+  const md = /(!?)\[([^\]\n]{0,300})\]\(\s*<?(\/[^\s()<>`"']{2,1024})>?(?:\s+(?:"[^"\n]*"|'[^'\n]*'))?\s*\)/g;
+  while ((m = md.exec(src))) {
+    const p = m[3];
+    if (!plausiblePath(p, { needExt: false })) continue;
+    if (!found.has(p)) add(p, false, true);
+    const r = found.get(p);
+    if (!r) continue; // over MAX_REFS
+    r.link = p;
+    if (m[1]) r.embed = true;
+    const label = m[2].trim();
+    if (!r.label && /^[^/\\\u0000-\u001f]{1,160}\.[A-Za-z0-9]{1,10}$/.test(label)) r.label = label;
+  }
   return [...found.values()];
 }
 
@@ -113,6 +132,7 @@ function extractFileRefs(text) {
 class FileOffers {
   constructor() {
     this.sessions = new Map(); // sid -> Map(ref -> path), least recently used first
+    this.links = new Map(); // `${sid}\u0000${ref}` of a Markdown link target -> the file name its label gave, or "" (bounded)
   }
 
   static refOf(sid, p) {
@@ -138,9 +158,30 @@ class FileOffers {
       map.delete(ref);
       map.set(ref, r.path);
       while (map.size > OFFER_PATHS) map.delete(map.keys().next().value);
-      out.push(r.quiet ? { ref, name: r.name, media: r.media, quiet: true } : { ref, name: r.name, media: r.media });
+      const o = r.quiet ? { ref, name: r.label || r.name, media: r.media, quiet: true } : { ref, name: r.name, media: r.media };
+      if (r.link) {
+        // The target as the message wrote it (text the page already has), so the page can draw the preview where the
+        // link stands; `embed`: written as an image.
+        o.link = r.link;
+        if (r.embed) o.embed = true;
+        this.links.delete(`${sid}\u0000${ref}`);
+        this.links.set(`${sid}\u0000${ref}`, r.label || "");
+        while (this.links.size > OFFER_SESSIONS * 32) this.links.delete(this.links.keys().next().value);
+      }
+      out.push(o);
     }
     return out;
+  }
+
+  /**
+   * The name a file is shown and saved under. An offered path names itself. A Markdown link target does not (a
+   * frontend's link ends in "/content"): the file name in the link's label wins, then the name the host gives.
+   */
+  nameOf(sid, ref, p, hostName) {
+    const label = this.links.get(`${sid}\u0000${ref}`);
+    const own = path.posix.basename(p);
+    if (label === undefined) return own;
+    return label || (typeof hostName === "string" && hostName ? hostName.slice(0, 255) : "") || own;
   }
 
   /**
@@ -172,6 +213,7 @@ class FileOffers {
 
   clear() {
     this.sessions.clear();
+    this.links.clear();
   }
 }
 

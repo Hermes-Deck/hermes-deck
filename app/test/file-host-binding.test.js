@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
-const { fetchImage, fetchAudio } = require("../main/media-fetch");
+const { fetchImage, fetchAudio, fetchVideo } = require("../main/media-fetch");
 const hermesDownloads = require("../main/hermes-downloads");
 
 const source = fs.readFileSync(path.join(__dirname, "../main/main.js"), "utf8");
@@ -58,10 +58,10 @@ function rig({ relayRoute = false, ask = true } = {}) {
     relayOf: e => runtimes.get(e.host)?.relay || null,
     needBridge: e => { const b = runtimes.get(e.host)?.bridge; if (!b) throw new Error("offline"); return b; },
     bSid: s => s, bObj: o => o || {}, bProfile: o => o.profile,
-    fileOffers: { pathOf: () => OFFER },
+    fileOffers: { pathOf: () => OFFER, nameOf: (_sid, _ref, p) => require("path").posix.basename(p) },
     i18nText: key => key, FILE_MAX: 1024,
     media: { safeName: s => s, isRisky: () => false, human: String },
-    fetchImage, fetchAudio, hermesDownloads,
+    fetchImage, fetchAudio, fetchVideo, hermesDownloads,
     settings: { data: { downloads: { ask, dir: "" } } },
     SHOT: false, defaultDownloadDir: () => "/mock/downloads", resolveFolder: () => "/mock/downloads",
     app: { getPath: () => "/mock/downloads" },

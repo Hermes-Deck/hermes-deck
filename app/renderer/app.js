@@ -2393,6 +2393,7 @@ var i18nLocale = typeof module === "object" && module.exports ? require("./i18n"
   const HF = window.DeckHermesFiles.create({ h, deck, mark, cleanErr, VB });
   // images/files the user sent (media-preview.js): thumbnails + lightbox from the stored @image:/@file: lines
   const MP = window.DeckMediaPreview.create({ h, deck, mark, cleanErr, HF });
+  HF.useMedia(MP); // pictures and videos the agent offered: thumbnail / player instead of a bare chip
   /** The selected mode remains visible even before its connection is configured. */
   function hermesMode() {
     return !!S.settings && S.settings.firstRunDone && chatMode() !== "telegram";
@@ -3353,12 +3354,12 @@ var i18nLocale = typeof module === "object" && module.exports ? require("./i18n"
   }
 
   /** Hermes replies are markdown (tables, lists, code): render them like the Telegram view does. */
-  function hermesTextEl(m, u) {
+  function hermesTextEl(m, u, embed) {
     const text = u && u.text ? u.text : m.text;
     const md = window.DeckMarkdown;
     if (m.role !== "user" && md && typeof text === "string" && text.trim()) {
       const d = h("div", { class: "text md" });
-      d.appendChild(md.render(text));
+      d.appendChild(md.render(text, embed ? { embed } : undefined));
       return d;
     }
     return h("div", { class: "text" }, text);
@@ -3486,16 +3487,20 @@ var i18nLocale = typeof module === "object" && module.exports ? require("./i18n"
     const nodeOf = H.nodes.get(H.sel);
     const step = hermesIsStep(m);
     const work = step || (m.role === "assistant" && Array.isArray(m.calls) && m.calls.length > 0); // receipts.js sums a turn's work up after it
+    const where = { sid: H.sel, profile: nodeOf ? nodeOf.profile : st ? st.profile : "default" };
+    // a picture or video the reply links to is drawn where its link stands; the rest of its files follow as chips
+    const inlined = new Set();
+    const embed = m.role === "assistant" && Array.isArray(m.files) && m.files.some((f) => f.link) ? (url) => HF.inline(m, url, where, inlined) : null;
     return h(
       "div",
       { class: `msg${m.role === "user" ? " out" : ""}${step ? ` step${stamp ? " step-end" : ""}` : ""}${work ? " work" : ""}`, ...(m.role === "user" && m.ts ? { dataset: { ts: String(m.ts) } } : {}) },
       u ? u.quote : null,
       m.role === "assistant" && m.think ? TB.el(m.think, `${H.sel}:${m.id || m.ts}`) : null, // stored reasoning: collapsed "Thinking"
       u && !u.text && u.chip ? null : Array.isArray(m.media) && m.media.length && !String(m.text || "").trim() ? null : m.role === "user" && window.DeckVoiceBubble && window.DeckVoiceBubble.hidesDefaultText(m.text, m.media) ? null : // the plugin's default text is not shown beside a voice note
-         step ? null : hermesTextEl(m, u),
+         step ? null : hermesTextEl(m, u, embed),
       m.role === "assistant" ? hermesCallsEl(m.calls, m.ts) : null, // the tools this step called, after its words
-      HF.chips(m, { sid: H.sel, profile: nodeOf ? nodeOf.profile : st ? st.profile : "default" }), // files the agent offered
-      MP.strip(m, { sid: H.sel, profile: nodeOf ? nodeOf.profile : st ? st.profile : "default" }), // images/files the user sent
+      HF.chips(m, where, inlined), // files the agent offered
+      MP.strip(m, where), // images/files the user sent
       u ? u.chip : null,
       m.ts && stamp ? h("time", { class: "t", title: new Date(m.ts * 1000).toLocaleString(i18nLocale()) }, hm(m.ts)) : null
     );

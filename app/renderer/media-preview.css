@@ -1,4 +1,5 @@
-/* Images and files the user sent, in the Hermes chat view (media-preview.js). The lightbox reuses .lightbox / .lb-*. */
+/* Images and files the user sent and pictures / videos the agent offered, in the Hermes chat view (media-preview.js,
+   hermes-files.js). The lightbox reuses .lightbox / .lb-*. */
 .mmedia { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; max-width: 100%; }
 .msg .text + .mmedia { margin-top: 8px; }
 .mmedia > .hfile { flex: 1 1 100%; }
@@ -18,6 +19,24 @@
   content: ""; width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--vein); border-top-color: var(--vein-text);
   animation: mthumb-spin 0.9s linear infinite;
 }
+
+/* files the agent offered: pictures sit side by side, chips and players keep the full row */
+.hfiles:has(> .mthumb, > .mthumb-ph, > .mvideo) { flex-direction: row; flex-wrap: wrap; gap: 6px; align-items: flex-start; }
+.hfiles > :not(.mthumb):not(.mthumb-ph) { flex: 1 1 100%; }
+/* a picture or player drawn where its Markdown link stood */
+.text.md .mthumb, .text.md .mthumb-ph { margin: 4px 0; }
+.text.md .mvideo { margin: 4px 0; white-space: normal; }
+
+/* video: the player (or its stand-in) above the file's own chip */
+.mvideo { display: flex; flex-direction: column; gap: 4px; max-width: 420px; min-width: 0; }
+.mvideo-el { display: block; max-width: 100%; max-height: 420px; border-radius: 8px; background: #000; border: 1px solid var(--vein); }
+.mvideo-ph {
+  display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; height: 150px; padding: 0;
+  border-radius: 8px; background: var(--basalt); border: 1px solid var(--vein); color: var(--marble-dim); font-size: 12.5px;
+}
+.mvideo-load { cursor: pointer; font: inherit; font-size: 12.5px; }
+.mvideo-load:hover { border-color: var(--vein-text); color: var(--marble); }
+.mvideo-play { font-size: 15px; color: var(--vein-text); }
 
 /* neutral chip: the picture is missing, refused or not an image */
 .mchip {

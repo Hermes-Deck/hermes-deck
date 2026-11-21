@@ -299,7 +299,14 @@ the message is queued.
   `name (1).ext` instead. Limit 8 GB per file when
   the relay and the Hermes plugin on that host share the spool (the file streams from the relay and a dropped download
   resumes where it stopped; see [Large downloads](relay.md#large-downloads)); otherwise 200 MB per file.
-  Images you or the agent sent show as thumbnails with a lightbox.
+  Images you or the agent sent show as thumbnails with a lightbox. A video the agent sent (MP4/MOV, WebM, Ogg) plays
+  in the chat above its chip: a clip up to 24 MB loads by itself, a longer one (up to 96 MB) on **Load video**, and a
+  bigger one stays a download.
+- **Files an agent links for another chat app.** An agent that also answers through another frontend writes that
+  frontend's link (`![image](/api/v1/files/<id>/content)`, `[clip.mp4](/api/...)`), which is not a file path. When the
+  host lists the file behind such a link ([link map](../hermes-plugin/hermes-deck/README.md#link-map)), the picture or
+  the player is drawn where the link stands in the reply, and other files get their chip; a link the host does not
+  list stays text.
 - **Voice notes.** Audio attachments (Hermes files and Telegram voice notes) play inline with a waveform scrubber and
   1x/1.5x/2x speed.
 - **Dictation.** The microphone button (**Ctrl+Shift+M**) records from this computer's microphone; pressing it again

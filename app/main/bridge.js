@@ -1936,7 +1936,7 @@ class BridgeClient extends EventEmitter {
     }
     const bytes = Buffer.from(r.data, "base64");
     if (bytes.length !== r.length) throw kindError(i18nText("download.badReply"), "reply");
-    return { size: r.size, mtime: num(r.mtime), offset: r.offset, length: r.length, eof: r.eof === true, bytes };
+    return { size: r.size, mtime: num(r.mtime), offset: r.offset, length: r.length, eof: r.eof === true, bytes, name: typeof r.name === "string" ? r.name.slice(0, 255) : "" };
   }
 
   /**

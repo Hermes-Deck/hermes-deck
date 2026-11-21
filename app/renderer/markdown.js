@@ -16,6 +16,8 @@ var i18nLocale = typeof module === "object" && module.exports ? require("./i18n"
 // The link and table rules follow Hermes Desk's src/core/rich-text.ts (MIT License, Copyright (c)
 // 2026 Louis Raillé): links only for http(s) without credentials, images degrade to plain links,
 // wide tables scroll inside their own focusable region, task boxes render as ☐/☑.
+// A caller may pass render(text, { embed(url, {img}) }): for a link or image whose target is an absolute path (not a
+// URL) it may return a node to draw in place of the label (the chat's preview of a file the agent offered).
 (() => {
   const MAX_DEPTH = 8;
   const MAX_LEN = 60000;
@@ -466,10 +468,16 @@ var i18nLocale = typeof module === "object" && module.exports ? require("./i18n"
   }
 
   let opener = null; // the openUrl of the render() call in progress, captured by each link it creates
+  let embedder = null; // the embed(url, {img}) of the render() call in progress: a node for a non-web link target, or null
 
-  function link(parent, url, label, depth, plain) {
+  function link(parent, url, label, depth, plain, img) {
     const href = webUrl(url);
     if (!href) {
+      const node = embedder && typeof url === "string" && url[0] === "/" ? embedder(url, { img: !!img }) : null;
+      if (node) {
+        parent.appendChild(node);
+        return;
+      }
       if (plain) parent.appendChild(txt(label));
       else inline(label, parent, depth + 1, true);
       return;
@@ -551,7 +559,7 @@ var i18nLocale = typeof module === "object" && module.exports ? require("./i18n"
         if (r) {
           flush();
           // images never load: they become a link with their alt text
-          link(parent, r.url, img ? r.label || r.url : r.label, depth, img);
+          link(parent, r.url, img ? r.label || r.url : r.label, depth, img, img);
           i = r.end;
           continue;
         }
@@ -593,11 +601,14 @@ var i18nLocale = typeof module === "object" && module.exports ? require("./i18n"
       return frag;
     }
     const prev = opener;
+    const prevEmbed = embedder;
     opener = typeof opts.openUrl === "function" ? opts.openUrl : null;
+    embedder = typeof opts.embed === "function" ? opts.embed : null;
     try {
       blocks(src.split("\n"), frag, 0);
     } finally {
       opener = prev;
+      embedder = prevEmbed;
     }
     return frag;
   }

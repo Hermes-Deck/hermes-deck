@@ -62,6 +62,24 @@ line names stays within Hermes' attachment folders):
 `deck.version` reports `downloads: {v, host, maxBytes}` only once the running gateway serves `deck.file_grant` (after a
 restart with this plugin).
 
+### Link map
+
+An agent that answers through another chat frontend hands a file over as that frontend's link (for example
+`![image](/api/v1/files/<id>/content)`), which names nothing the Deck could read. Whatever delivers those files on the
+host (a Hermes plugin of that profile, a script) may list them in `<profile home>/deck-links.json`:
+
+```json
+{
+  "/api/v1/files/<id>/content": { "path": "/data/chat-app/uploads/<id>_scene.png", "name": "scene.png" }
+}
+```
+
+The key is the link exactly as the reply writes it (it must start with `/`); the value is the file on this host and
+the name to show (a bare string is the path alone). `deck.file_read` and `deck.file_grant` then serve the listed file
+for that link. The map only translates: the link must still stand in an assistant message of the session, and the
+listed file passes every check an offered path does. The file is read again whenever it changes (at most 4 MiB);
+write it atomically (temp file, then rename).
+
 Desktop-control setup is in [the relay guide](../../docs/relay.md#desktop-control); grant/fence details are in [the protocol](../../docs/bot-screen-protocol.md).
 
 ## Tests

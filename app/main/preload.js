@@ -220,6 +220,7 @@ contextBridge.exposeInMainWorld("deck", {
       info: (sid, ref, opts) => ipcRenderer.invoke("bridge:file-info", sid, ref, opts),
       image: (sid, ref, opts) => ipcRenderer.invoke("bridge:media-image", sid, ref, opts), // inline preview of a user-sent image
       audio: (sid, ref, opts) => ipcRenderer.invoke("bridge:media-audio", sid, ref, opts), // whole clip for the inline voice-note player
+      video: (sid, ref, opts) => ipcRenderer.invoke("bridge:media-video", sid, ref, opts), // whole clip for the inline video player
       download: (sid, ref, opts) => ipcRenderer.invoke("bridge:file-download", sid, ref, opts),
       cancel: (ticket) => ipcRenderer.invoke("bridge:file-cancel", ticket),
       open: (id) => ipcRenderer.invoke("bridge:file-open", id),

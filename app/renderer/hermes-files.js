@@ -6,7 +6,12 @@ var i18nText = typeof module === "object" && module.exports ? require("./i18n").
 // `quiet` ref (a plain path in running text) gets its chip only once the host confirmed the file. Each ref is drawn as
 // a chip with the file's icon, name, size (looked up lazily, when the chip is first drawn), a Download button with
 // progress and Cancel, and, once saved, Open and Show in folder. The page never builds a path and never sends one.
+// A picture is drawn as a thumbnail that opens the lightbox, a video as an inline player above its chip
+// (media-preview.js, handed in with useMedia()). A ref that came from a Markdown link or image (`link`: the target as
+// the message wrote it) can be drawn where that link stands in the text: inline().
 (() => {
+  const IMAGE_EXT = new Set(["PNG", "JPG", "JPEG", "GIF", "WEBP"]);
+  const VIDEO_EXT = new Set(["MP4", "M4V", "MOV", "WEBM", "MKV", "OGV"]);
   const size = (n) => (n >= 1024 * 1024 * 1024 ? `${(n / 1024 / 1024 / 1024).toFixed(2)} GB` : n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : n >= 1024 ? `${Math.round(n / 1024)} KB` : `${n} B`);
   const extOf = (name) => {
     const m = /\.([A-Za-z0-9]{1,6})$/.exec(String(name || ""));
@@ -116,14 +121,66 @@ var i18nText = typeof module === "object" && module.exports ? require("./i18n").
       });
     }
 
-    /** One chip: an inline voice bubble for audio, else the file chip. `where`: {sid, profile}. */
-    function chip(f, where) {
+    let MP = null; // media-preview.js: thumbnails, lightbox and the video player
+    const useMedia = (media) => {
+      MP = media;
+    };
+
+    /** "image" | "video" | null for a ref, from its name (the host's once known) or from being written as an image. */
+    function mediaKind(f, s) {
+      const ext = extOf((s.info && s.info.name) || f.name);
+      if (VIDEO_EXT.has(ext)) return "video";
+      if (IMAGE_EXT.has(ext) || (f.embed && !ext)) return "image";
+      return null;
+    }
+
+    /** The picture or player of a media ref, or null when it is (still) only a chip. */
+    function mediaNode(f, where, s, many) {
+      if (!MP) return null;
+      const kind = mediaKind(f, s);
+      if (!kind) return null;
+      const name = (s.info && s.info.name) || f.name;
+      if (kind === "image") return MP.imageTile({ ref: f.ref, name }, where, many, () => null);
+      const player = MP.videoTile({ ref: f.ref, name, size: s.info ? s.info.size : 0 }, where);
+      return player ? h("div", { class: "mvideo" }, player, fileChip(f, where)) : null;
+    }
+
+    /** One chip: an inline voice bubble for audio, a thumbnail for a picture, a player for a video, else the file
+     *  chip. `where`: {sid, profile}. */
+    function chip(f, where, many) {
+      const s = get(keyOf(f, where));
       if (VB && deck.bridge.file.audio && VB.isAudio(f.name)) {
-        const s = get(keyOf(f, where));
         if (f.quiet && !s.info) return fileChip(f, where); // looked up first; drawn once the host confirmed it
         if (!s.noPlayer) return voiceChip(f, where, s);
       }
+      if (MP && mediaKind(f, s)) {
+        if (f.quiet && !s.info) return fileChip(f, where); // the same rule: nothing is fetched for an unconfirmed mention
+        const node = mediaNode(f, where, s, many);
+        if (node) return node;
+      }
       return fileChip(f, where);
+    }
+
+    const placeOf = (m, where) => ({ ...where, msg: m.id || m.ts ? String(m.id || m.ts) : "" });
+
+    /**
+     * The picture or player to draw in place of the Markdown link `url` of message `m`, or null (the link stays
+     * text). Only media the host confirmed is drawn; `inlined` collects the refs drawn so chips() leaves them out.
+     */
+    function inline(m, url, where, inlined) {
+      if (!MP || !m || m.role !== "assistant" || !Array.isArray(m.files)) return null;
+      const f = m.files.find((x) => x.link === url);
+      if (!f) return null;
+      const at = placeOf(m, where);
+      const s = get(keyOf(f, at));
+      if (!mediaKind(f, s)) return null;
+      if (!s.info) {
+        fileChip(f, at); // asks the host once
+        return null;
+      }
+      const node = mediaNode(f, at, s, false);
+      if (node && inlined) inlined.add(f.ref);
+      return node;
     }
 
     const keyOf = (f, where) => `${where.sid}:${f.ref}${where.msg ? `:${where.msg}` : ""}`;
@@ -168,15 +225,17 @@ var i18nText = typeof module === "object" && module.exports ? require("./i18n").
       );
     }
 
-    /** The chips of one assistant message, or null. */
-    function chips(m, where) {
+    /** The chips of one assistant message, or null. `inlined`: refs already drawn inside the text (see inline()). */
+    function chips(m, where, inlined) {
       if (!m || m.role !== "assistant" || !Array.isArray(m.files) || !m.files.length) return null;
-      const at = { ...where, msg: m.id || m.ts ? String(m.id || m.ts) : "" };
-      const drawn = m.files.map((f) => chip(f, at)).filter(Boolean);
+      const at = placeOf(m, where);
+      const rest = m.files.filter((f) => !(inlined && inlined.has(f.ref)));
+      const many = rest.filter((f) => mediaKind(f, get(keyOf(f, at))) === "image").length > 1;
+      const drawn = rest.map((f) => chip(f, at, many)).filter(Boolean);
       return drawn.length ? h("div", { class: "hfiles" }, ...drawn) : null;
     }
 
-    return { chips, chip, state };
+    return { chips, chip, inline, useMedia, state };
   }
 
   const api = { create, size, extOf };

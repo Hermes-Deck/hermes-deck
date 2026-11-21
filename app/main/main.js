@@ -35,7 +35,7 @@ const media = require("./media");
 const { FileOffers, Downloads, resolveFolder, FILE_MAX } = require("./hermes-files");
 // the images/files the USER sent (stored as @image: / @file: lines) and their inline preview (main/media-refs.js, media-fetch.js)
 const { projectMedia } = require("./media-refs");
-const { fetchImage, fetchAudio } = require("./media-fetch");
+const { fetchImage, fetchAudio, fetchVideo } = require("./media-fetch");
 // file attachments (A7): staging, validation and upload errors (main/attach.js)
 const { AttachStore, checkCaption, uploadError, progressTracker, MAX_PHOTO, MAX_STAGED } = require("./attach");
 const hermesUploads = require("./hermes-uploads"); // large attachments for direct Hermes chats: through the relay's disk spool
@@ -455,10 +455,11 @@ ipc.handle("bridge:file-info", async (e, sid, ref, o) => {
   const profile = bProfile(o);
   const b = needBridge(e);
   const hostRelay = relayOf(e); // the same host's relay (its spool), never the primary's
-  const name = require("path").posix.basename(p);
+  const named = (hostName) => fileOffers.nameOf(s, String(ref), p, hostName); // a link target takes its label's or the host's name
   let route = null;
   try {
     const c = await b.fileChunk(s, p, { offset: 0, length: 1, profile });
+    const name = named(c.name);
     return { size: c.size, mtime: c.mtime, name, risky: media.isRisky(name) };
   } catch (err) {
     route = hermesDownloads.tooBig(err) ? await hermesDownloads.pickRoute(hostRelay, b) : null;
@@ -466,6 +467,7 @@ ipc.handle("bridge:file-info", async (e, sid, ref, o) => {
   }
   try {
     const g = await b.fileGrant(s, p, { profile });
+    const name = named(g.name);
     return { size: g.size, mtime: g.mtime, name, risky: media.isRisky(name) };
   } catch (e) {
     throw downloadError(e, hermesDownloads.activeLimit(route));
@@ -501,6 +503,24 @@ ipc.handle("bridge:media-audio", async (e, sid, ref, o) => {
   if (!r.ok) return { ok: false, reason: r.reason };
   return { ok: true, mime: r.mime, size: r.bytes.length, bytes: r.bytes };
 });
+// the whole clip (bounded, 96 MB) of a video the agent offered, for the inline player: bytes for a blob: URL. Progress
+// goes to the asking page as a "files" event under the page's own ticket, like a download's.
+ipc.handle("bridge:media-video", async (e, sid, ref, o) => {
+  const s = bSid(sid);
+  const p = offeredPath(s, bRef(ref));
+  const profile = bProfile(o);
+  const ticket = String(bObj(o).ticket ?? "");
+  const hostId = views.hostOf(e);
+  const b = fileBridge(e);
+  if (!b) return { ok: false, reason: "unavailable" };
+  const r = await fetchVideo((offset, length) => {
+    checkFileBridge(e, b);
+    return b.fileChunk(s, p, { offset, length, profile });
+  }, { onProgress: DOWNLOAD_TICKET.test(ticket) ? (pr) => { if (fileBridge(e) === b) views.send(hostId, "files", { ticket, t: "progress", ...pr }); } : undefined });
+  if (fileBridge(e) !== b) return { ok: false, reason: "unavailable" };
+  if (!r.ok) return { ok: false, reason: r.reason };
+  return { ok: true, mime: r.mime, size: r.bytes.length, bytes: r.bytes };
+});
 ipc.handle("bridge:file-download", async (e, sid, ref, o) => {
   const s = bSid(sid);
   const p = offeredPath(s, bRef(ref));
@@ -520,9 +540,10 @@ ipc.handle("bridge:file-download", async (e, sid, ref, o) => {
     route = await hermesDownloads.pickRoute(relayOf(e), b);
     checkFileBridge(e, b);
     const grant = route ? await b.fileGrant(s, p, { profile }) : null;
-    const size = grant ? grant.size : (await b.fileChunk(s, p, { offset: 0, length: 1, profile })).size;
+    const probe = grant || (await b.fileChunk(s, p, { offset: 0, length: 1, profile }));
+    const size = probe.size;
     checkFileBridge(e, b);
-    const name = require("path").posix.basename(p);
+    const name = fileOffers.nameOf(s, String(ref), p, probe.name);
     let target;
     if (settings.data.downloads.ask) {
       // "Ask where to save each time": the Save As dialog confirms overwriting itself, so that file is replaced

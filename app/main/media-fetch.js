@@ -101,4 +101,54 @@ async function fetchAudio(read, { max = AUDIO_MAX, chunk = CHUNK, name = "" } = 
   return mime ? { ok: true, mime, bytes } : { ok: false, reason: "not-audio" };
 }
 
-module.exports = { fetchImage, PREVIEW_MAX, fetchAudio, sniffAudio, audioMimeForName, AUDIO_MAX, AUDIO_EXT };
+// ---------------------------------------------------------------------------------------------- video (inline player)
+// A clip the agent offered plays in the chat from a blob: URL, so the page needs the whole file: the same bounded,
+// host-checked read. {ok: true, mime, bytes} or {ok: false, reason: "too-big" | "not-video" | "unavailable"}. Only
+// the containers Chromium plays (MP4/MOV family, WebM/Matroska, Ogg) are accepted, decided on the first bytes.
+const VIDEO_MAX = 96 * 1024 * 1024; // a longer clip stays a download chip
+const VIDEO_EXT = { mp4: "video/mp4", m4v: "video/mp4", mov: "video/mp4", webm: "video/webm", mkv: "video/webm", ogv: "video/ogg" };
+
+/** The container of a video clip from its first bytes, or null. */
+function sniffVideo(b) {
+  if (!Buffer.isBuffer(b) || b.length < 12) return null;
+  const at = (i, s) => b.toString("latin1", i, i + s.length) === s;
+  if (at(4, "ftyp") || at(4, "moov") || at(4, "mdat") || at(4, "wide") || at(4, "free")) return "video/mp4";
+  if (b[0] === 0x1a && b[1] === 0x45 && b[2] === 0xdf && b[3] === 0xa3) return "video/webm";
+  if (at(0, "OggS")) return "video/ogg";
+  return null;
+}
+
+/** One whole video file; `onProgress({received, size})` after each chunk. */
+async function fetchVideo(read, { max = VIDEO_MAX, chunk = CHUNK, onProgress } = {}) {
+  let first;
+  try {
+    first = await read(0, 1);
+  } catch {
+    return { ok: false, reason: "unavailable" };
+  }
+  const size = first && first.size;
+  if (!Number.isSafeInteger(size) || size < 12) return { ok: false, reason: size >= 0 && size < 12 ? "not-video" : "unavailable" };
+  if (size > max) return { ok: false, reason: "too-big" };
+  const parts = [];
+  let offset = 0;
+  let mime = null;
+  try {
+    while (offset < size) {
+      const want = Math.min(chunk, size - offset);
+      const r = await read(offset, want);
+      if (!r || !Buffer.isBuffer(r.bytes) || r.bytes.length !== r.length || r.length > want || r.size !== size || r.length === 0) return { ok: false, reason: "unavailable" };
+      if (offset === 0) {
+        mime = sniffVideo(r.bytes); // decided on the first bytes: nothing else is read of a file that is no video
+        if (!mime) return { ok: false, reason: "not-video" };
+      }
+      parts.push(r.bytes);
+      offset += r.length;
+      if (onProgress) onProgress({ received: offset, size });
+    }
+  } catch {
+    return { ok: false, reason: "unavailable" };
+  }
+  return { ok: true, mime, bytes: Buffer.concat(parts, offset) };
+}
+
+module.exports = { fetchImage, PREVIEW_MAX, fetchAudio, sniffAudio, audioMimeForName, AUDIO_MAX, AUDIO_EXT, fetchVideo, sniffVideo, VIDEO_MAX, VIDEO_EXT };

@@ -1,6 +1,7 @@
 "use strict";
 var i18nText = typeof module === "object" && module.exports ? require("./i18n").t : window.DeckI18n.t;
-// Images and files the user sent, drawn in the Hermes chat view, window.DeckMediaPreview.create(ctx).
+// Images and files the user sent, and pictures and videos the agent offered, drawn in the Hermes chat view,
+// window.DeckMediaPreview.create(ctx).
 // Hermes stores an attachment as `@image:<path>` / `@file:<path>` lines under the caption; main (media-refs.js) takes
 // those lines out of the text and the history carries `m.media = [{kind, name, ref}]`: an opaque ref and a name,
 // never a host path. Here:
@@ -10,7 +11,14 @@ var i18nText = typeof module === "object" && module.exports ? require("./i18n").
 //   - any other file is the existing file chip (hermes-files.js).
 // The CSP allows data: for images but not blob:, so the cache holds data: URLs and nothing needs revoking: an evicted
 // entry simply drops its string.
+// A picture or a video in an ASSISTANT message (hermes-files.js decides which of its file refs are media) uses the
+// same thumbnail and lightbox, and for a video an inline player: the whole clip is read once (bounded in main), held
+// as a blob: URL (the CSP allows blob: for media) and revoked when it leaves the small player cache. A short clip
+// loads by itself and shows its first frame; a longer one waits for a click.
 (() => {
+  const VIDEO_AUTO = 24 * 1024 * 1024; // a clip up to this size loads without a click
+  const VIDEO_KEEP = 6; // loaded clips kept (each is the whole file in memory)
+  const VIDEO_KEEP_BYTES = 256 * 1024 * 1024;
   const CACHE_BYTES = 48 * 1024 * 1024; // data: URL characters kept across all thumbnails
   const CACHE_ENTRIES = 160;
   const MAX_LOADS = 3; // image reads running at once (each is a few host calls)
@@ -207,10 +215,12 @@ var i18nText = typeof module === "object" && module.exports ? require("./i18n").
         retry ? h("button", { class: "btn small", type: "button", onclick: retry }, i18nText("media.retry")) : null
       );
 
-    function imageTile(a, where, many) {
+    /** `fallback(reason)`: what a picture that cannot be shown becomes instead of the neutral chip (assistant files). */
+    function imageTile(a, where, many, fallback) {
       if (!a.ref) return neutralChip(a, i18nText("media.unavailable"));
       const key = `${where.sid}:${a.ref}`;
       const e = cache.get(key);
+      if (e && e.state === "fail" && fallback) return fallback(e.reason);
       if (e && e.state === "ok") {
         const save = async () => {
           const ticket = `dl-${Date.now().toString(36)}-${++seq}`;
@@ -238,6 +248,97 @@ var i18nText = typeof module === "object" && module.exports ? require("./i18n").
       return ph;
     }
 
+    // ------------------------------------------------------------------ video (files the agent offered)
+    const videos = new Map(); // key -> {state: "loading" | "ok" | "fail" | "idle", url, bytes, received, size, ticket}
+    let videoLoading = false;
+    const videoQueue = [];
+    const makeUrl = ctx.createObjectURL || ((bytes, mime) => URL.createObjectURL(new Blob([bytes], { type: mime })));
+    const dropUrl = ctx.revokeObjectURL || ((url) => URL.revokeObjectURL(url));
+
+    /** Past the cap the oldest loaded clips give their memory back and become click-to-load cards again. */
+    function trimVideos() {
+      const loaded = [...videos].filter(([, v]) => v.state === "ok");
+      let total = loaded.reduce((n, [, v]) => n + v.bytes, 0);
+      while (loaded.length > 1 && (loaded.length > VIDEO_KEEP || total > VIDEO_KEEP_BYTES)) {
+        const [key, v] = loaded.shift();
+        dropUrl(v.url);
+        videos.set(key, { state: "idle" });
+        total -= v.bytes;
+      }
+    }
+
+    function pumpVideo() {
+      if (videoLoading || !videoQueue.length) return;
+      const job = videoQueue.shift();
+      videoLoading = true;
+      deck.bridge.file
+        .video(job.where.sid, job.a.ref, { profile: job.where.profile, ticket: job.v.ticket })
+        .then((r) => {
+          if (r && r.ok && r.bytes && r.bytes.byteLength && typeof r.mime === "string" && r.mime.startsWith("video/")) {
+            videos.delete(job.key); // newest last
+            videos.set(job.key, { state: "ok", url: makeUrl(r.bytes, r.mime), bytes: r.bytes.byteLength });
+            trimVideos();
+          } else videos.set(job.key, { state: "fail", reason: (r && r.reason) || "unavailable" });
+        })
+        .catch(() => videos.set(job.key, { state: "fail", reason: "unavailable" }))
+        .finally(() => {
+          videoLoading = false;
+          redraw();
+          pumpVideo();
+        });
+    }
+
+    function loadVideo(key, where, a) {
+      const have = videos.get(key);
+      if (have && have.state !== "idle") return;
+      const v = { state: "loading", received: 0, size: 0, ticket: `vd-${Date.now().toString(36)}-${++seq}` };
+      videos.set(key, v);
+      videoQueue.push({ key, where, a, v });
+      pumpVideo();
+    }
+
+    if (deck.bridge.file.onEvent) {
+      deck.bridge.file.onEvent((m) => {
+        if (!m || m.t !== "progress" || typeof m.ticket !== "string" || !m.ticket.startsWith("vd-")) return;
+        for (const v of videos.values()) {
+          if (v.state === "loading" && v.ticket === m.ticket) {
+            v.received = m.received;
+            v.size = m.size;
+            redraw();
+            break;
+          }
+        }
+      });
+    }
+
+    /**
+     * The player of a video the agent offered, or null when it cannot play here (not a video, too big, refused): the
+     * caller then draws only its file chip. `a`: {ref, name, size} (size as the host reported it, 0 when unknown).
+     */
+    function videoTile(a, where) {
+      if (!a.ref || typeof deck.bridge.file.video !== "function") return null;
+      const key = `${where.sid}:${a.ref}`;
+      let v = videos.get(key);
+      if (!v && a.size > 0 && a.size <= VIDEO_AUTO) {
+        loadVideo(key, where, a);
+        v = videos.get(key);
+      }
+      if (v && v.state === "fail") return null;
+      if (v && v.state === "ok") {
+        return h("video", { class: "mvideo-el", controls: "", preload: "metadata", playsinline: "", src: v.url, "aria-label": i18nText("media.video", { name: a.name }) });
+      }
+      if (v && v.state === "loading") {
+        const pct = v.size ? Math.min(100, Math.round((v.received / v.size) * 100)) : 0;
+        return h("div", { class: "mvideo-ph", role: "status" }, h("span", { class: "mvideo-ph-text" }, v.size ? i18nText("media.videoLoadingPct", { pct: String(pct) }) : i18nText("media.videoLoading")));
+      }
+      return h(
+        "button",
+        { class: "mvideo-ph mvideo-load", type: "button", "aria-label": i18nText("media.videoLoad", { name: a.name }), onclick: () => { loadVideo(key, where, a); redraw(); } },
+        h("span", { class: "mvideo-play", "aria-hidden": "true" }, "▶"),
+        h("span", { class: "mvideo-ph-text" }, i18nText("media.videoPlay"))
+      );
+    }
+
     /** The attachments of one stored user message, or null. `where`: {sid, profile}. */
     function strip(m, where) {
       if (!m || m.role !== "user" || !Array.isArray(m.media) || !m.media.length) return null;
@@ -259,10 +360,10 @@ var i18nText = typeof module === "object" && module.exports ? require("./i18n").
       return h("div", { class: "mmedia", dataset: { count: String(list.length), echo: "1" } }, ...list.map((x) => thumbButton(x.name || i18nText("media.lightbox", { name: "" }).trim(), x.url, () => openLightbox({ name: x.name, url: x.url }), many)));
     }
 
-    return { strip, echo, openLightbox, closeLightbox, cache, request, pending: () => ({ inflight: inflight.size, queued: queue.length, active }) };
+    return { strip, echo, imageTile, videoTile, videos, openLightbox, closeLightbox, cache, request, pending: () => ({ inflight: inflight.size, queued: queue.length, active }) };
   }
 
-  const api = { create, createCache, CACHE_BYTES, CACHE_ENTRIES, MAX_LOADS };
+  const api = { create, createCache, CACHE_BYTES, CACHE_ENTRIES, MAX_LOADS, VIDEO_AUTO, VIDEO_KEEP };
   if (typeof window !== "undefined") window.DeckMediaPreview = Object.freeze(api);
   if (typeof module === "object" && module.exports) module.exports = api;
 })();
