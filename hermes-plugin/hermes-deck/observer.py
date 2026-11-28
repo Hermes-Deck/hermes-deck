@@ -1149,13 +1149,117 @@ def write_download_ticket(spool, real, info, now_ms, ttl=DOWNLOAD_TTL, keep=DOWN
     return ticket
 
 
+# --- Hermes session store: one shape for the readers below ---------------------------------------------------------
+# Hermes' sessions._with_db hands its callback a SessionDB up to 0.23.2 and, since the storage split (0.23.3), a
+# storage interface handle: repositories (`sessions`, `messages`, `lineage`) instead of get_session /
+# list_sessions_rich / get_messages, and no raw SQL reads. StoreView gives the handle the few SessionDB methods this
+# plugin calls, with the same return shapes; an object that already has them (an older Hermes, a test double) is used
+# as it is.
+_VIEW_TAIL_ROWS = 40            # newest rows looked at for a session's last user/assistant message
+_VIEW_PLAN_ROWS = 400           # newest rows looked at for a session's last published plan
+_VIEW_PREVIEW_BUDGET_S = 1.5    # one index page's previews stop here; the rest keep their first-message preview
+
+
+class StoreView:
+    """The SessionDB methods the Deck uses, over a Hermes storage interface handle."""
+
+    def __init__(self, store):
+        self._store = store
+
+    def get_session(self, sid):
+        record = self._store.sessions.get(sid)
+        return None if record is None else record.as_session_row()
+
+    def list_sessions_rich(self, limit=20, offset=0, order_by_last_active=False, compact_rows=False,
+                           include_pinned=False, exclude_sources=None, archived_only=False):
+        from persistence.conversation.sessions import SessionOrder, SessionQuery, SessionWindow
+        query = SessionQuery(
+            exclude_sources=tuple(exclude_sources or ()), archived_only=archived_only, include_pinned=include_pinned,
+            order=SessionOrder.LAST_ACTIVE if order_by_last_active else SessionOrder.STARTED_AT)
+        entries = self._store.sessions.list_sessions(
+            query, SessionWindow(limit=limit, offset=max(offset, 0)), compact_rows=compact_rows)
+        return [entry.as_list_row() for entry in entries]
+
+    def resolve_resume_session_id(self, sid):
+        return self._store.lineage.resolve_resume_target(sid)
+
+    def _rows(self, sid, limit, offset=0, include_ancestors=False):
+        from persistence.conversation.messages import TranscriptRead
+        return self._store.messages.read_transcript(
+            sid, TranscriptRead(limit=limit, offset=offset, latest=True, include_lineage=include_ancestors))
+
+    def get_messages(self, sid, limit=None, offset=0, latest=False, include_ancestors=False):
+        from persistence.conversation.messages import TranscriptRead
+        rows = self._store.messages.read_transcript(
+            sid, TranscriptRead(limit=limit, offset=offset, latest=latest, include_lineage=include_ancestors))
+        return [row.as_wire_row() for row in rows]
+
+    def set_session_title(self, sid, title):
+        return self._store.sessions.set_title(sid, title)
+
+    def set_session_pinned(self, sid, pinned):
+        return self._store.sessions.set_pinned(sid, pinned)
+
+    def last_dialogue(self, ids):
+        """{session id: (role, text)} of each session's newest visible user/assistant message with text."""
+        out, deadline = {}, time.monotonic() + _VIEW_PREVIEW_BUDGET_S
+        for sid in ids:
+            if time.monotonic() > deadline:
+                break
+            try:
+                rows = self._rows(sid, _VIEW_TAIL_ROWS)
+            except Exception:
+                continue
+            for row in reversed(rows):
+                if row.role not in ("user", "assistant") or (row.display_kind or "") == "hidden":
+                    continue
+                text = _row_text(row.content)
+                if text.strip():
+                    out[sid] = (row.role, text[:1600])
+                    break
+        return out
+
+    def tool_results(self, sid, names):
+        """[(tool name, content)] of the session's newest results of the named tools, newest first, at most five."""
+        out = []
+        for row in reversed(self._rows(sid, _VIEW_PLAN_ROWS)):
+            if row.role == "tool" and row.tool_name in names:
+                out.append((row.tool_name, row.content))
+                if len(out) == 5:
+                    break
+        return out
+
+
+def _row_text(content):
+    """The text of a stored message cell: the string itself, or the text parts of a multi-part one."""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return " ".join(str(part["text"]) for part in content
+                        if isinstance(part, dict) and isinstance(part.get("text"), str))
+    return ""
+
+
+def store_view(db):
+    """`db` as the readers below expect it: a SessionDB (or a double with its methods) unchanged, a storage
+    interface handle wrapped in StoreView."""
+    if hasattr(db, "get_session") or not hasattr(db, "sessions"):
+        return db
+    return StoreView(db)
+
+
+def _with_store(profile, fn, read_only):
+    """Hermes' own per-profile store access (maintenance lock for writes), with `fn` given the store_view."""
+    from hermes_cli.web_routers import sessions
+    return sessions._with_db(profile, lambda db: fn(store_view(db)), read_only=read_only)
+
+
 def _db_messages(profile, sid, limit, offset):
     """One page of a stored session's messages, newest first (read-only); None when the session does not exist."""
     if profile != "default":
         from hermes_constants import get_default_hermes_root
         if not (Path(get_default_hermes_root()) / "profiles" / profile).is_dir():
             return None
-    from hermes_cli.web_routers import sessions
 
     def read(db):
         if db.get_session(sid) is None:
@@ -1164,7 +1268,7 @@ def _db_messages(profile, sid, limit, offset):
         resolve = getattr(db, "resolve_resume_session_id", None)
         tip = resolve(sid) if callable(resolve) else sid
         return db.get_messages(tip or sid, limit=limit, offset=offset, latest=True, include_ancestors=True)
-    return sessions._with_db(profile, read, read_only=True)
+    return _with_store(profile, read, True)
 
 
 # --- file links: a link the agent wrote that stands for a file on this host --------------------------------------
@@ -1631,8 +1735,7 @@ def _profile_db(profile, fn, read_only):
         from hermes_constants import get_default_hermes_root
         if not (Path(get_default_hermes_root())/"profiles"/profile).is_dir():
             raise ValueError("Unknown Hermes profile")
-    from hermes_cli.web_routers import sessions
-    return sessions._with_db(profile, fn, read_only=read_only)
+    return _with_store(profile, fn, read_only)
 
 
 _LAST_PREVIEW_MAX = 200
@@ -1660,6 +1763,12 @@ def last_previews(db, ids):
     schema, a handle without raw reads) yields {} so the list still works with the first-message `preview`."""
     ids = [i for i in ids if _sid_ok(i)][:2 * INDEX_LIMIT_MAX]
     reader = getattr(db, "_read_all", None)
+    if ids and reader is None and callable(getattr(db, "last_dialogue", None)):  # a storage interface handle
+        try:
+            found = db.last_dialogue(ids)
+        except Exception:
+            return {}
+        return {sid: (role, shaped) for sid, (role, body) in found.items() for shaped in [shape_last_preview(body)] if shaped}
     if not ids or reader is None:
         return {}
     marks = ",".join("?" for _ in ids)
@@ -2713,6 +2822,7 @@ def enrich_subagent_reply(method, response, observer, now=None):
         return response
 
 
+_STORED_PLAN_TOOLS = ("todo_list", "todo", "omh_todo")
 _STORED_PLAN_SQL = ("SELECT tool_name, content FROM messages WHERE session_id = ? AND role = 'tool'"
                     " AND tool_name IN ('todo_list', 'todo', 'omh_todo'){active} ORDER BY id DESC LIMIT 5")
 
@@ -2734,6 +2844,8 @@ def stored_plan(params, with_db=None):
         if row is None:
             raise ValueError("Persisted session not found")
         reader = getattr(db, "_read_all", None)
+        if reader is None and callable(getattr(db, "tool_results", None)):  # a storage interface handle
+            reader = lambda _sql, args: db.tool_results(args[0], _STORED_PLAN_TOOLS)
         if reader is None or ev is None:
             return None
         current, seen = row, set()
@@ -3264,7 +3376,7 @@ class Observer:
         from hermes_cli.web_routers import sessions
         # The native endpoint also accepts title/prefix searches. This private
         # client selects exact IDs; prove existence before invoking that resolver.
-        found = sessions._with_db(profile, lambda db: db.get_session(sid) is not None, read_only=True)
+        found = _with_store(profile, lambda db: db.get_session(sid) is not None, True)
         if not found:
             raise ValueError("Persisted session not found")
         return asyncio.run(sessions.get_session_messages(
