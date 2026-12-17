@@ -126,6 +126,12 @@ function exeFromPowerShell(out) {
   return /^[A-Za-z]:\\.+\.exe$/i.test(line) || /^\\\\.+\.exe$/i.test(line) ? line : null;
 }
 
+/** What /proc/<pid>/exe points at on Linux -> the absolute executable, or null (a replaced binary reads "… (deleted)"). */
+function exeFromProcLink(link) {
+  const p = String(link || "").replace(/ \(deleted\)$/, "");
+  return p.startsWith("/") && p.length > 1 && !/[\x00-\x1f]/.test(p) ? p : null;
+}
+
 /** `ps -o comm= -p N` output on macOS -> the outermost .app bundle path, or null. */
 function bundlePathFromComm(out) {
   const p = String(out || "").trim();
@@ -155,6 +161,7 @@ module.exports = {
   isPasswordManager,
   mergeWindows,
   exeFromPowerShell,
+  exeFromProcLink,
   bundlePathFromComm,
   parseBundleId,
   samePath,

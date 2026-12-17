@@ -29,12 +29,15 @@ const M = require("./manifest");
 const W = require("./windows");
 const { executablePath } = require("./process-path");
 const { readWindow } = require("./frontmost");
+const { readLinuxWindow, executableOf } = require("./frontmost-linux");
 const { captureWindow, cancelCaptures } = require("./window-capture");
 const { ActivityBar } = require("./bar");
 
 const IS_WIN = process.platform === "win32";
 const IS_MAC = process.platform === "darwin";
-const SUPPORTED = IS_WIN || IS_MAC;
+const IS_LINUX = process.platform === "linux";
+// Linux: the driver works through X11 (an X11 session, or XWayland windows in a Wayland one: main/linux-session.js)
+const SUPPORTED = IS_WIN || IS_MAC || IS_LINUX;
 const HOTKEY = IS_MAC ? "Control+Alt+Command+S" : "Control+Alt+Shift+S";
 const HOTKEY_LABEL = IS_MAC ? "⌃⌥⌘S" : "Ctrl+Alt+Shift+S";
 const FRONTMOST_HOTKEY = "Control+Alt+P";
@@ -71,7 +74,7 @@ const S = {
   pinInfo: null,
   driver: null, // the grant's bounded daemon + channel processes
   pickerDriver: null, // a second, list-only daemon while the consent sheet is open
-  appshotDriver: null, // private, read-only Mac discovery/capture; never handed to the relay
+  appshotDriver: null, // private, read-only discovery/capture (macOS, Linux); never handed to the relay
   quitting: false,
   pickerTimer: null,
   link: null,
@@ -104,7 +107,8 @@ const token = () => (S.settings && S.settings.data.botscreen && S.settings.data.
 const installed = () => S.driverInfo.status === "installed";
 const locate = () => (installed() ? { bin: S.driverInfo.bin, app: S.driverInfo.app } : null);
 const channelCount = () => (S.channel ? S.channel.channels.size : 0);
-// Windows: the driver lives in the local (not roaming) profile; macOS keeps only records (the app is in Applications)
+// Windows: the driver lives in the local (not roaming) profile; macOS keeps only records (the app is in Applications);
+// Linux: the driver is unpacked here, under the Deck's own data folder
 const driverDir = () => (IS_WIN ? path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local"), "hermes-deck", "cua-driver") : path.join(app.getPath("userData"), "cua-driver"));
 const workDir = () => path.join(app.getPath("userData"), "cua"); // manifests and the drivers' working folder
 
@@ -469,6 +473,12 @@ async function frontmost(capture = false) {
       S.picker = { list: [result], at: Date.now() };
       return { windows: [publicWindow(result)], note: null };
     }
+    if (IS_LINUX) {
+      const result = await linuxWindow({ capture, ownPids });
+      if (capture) return result;
+      S.picker = { list: [result], at: Date.now() };
+      return { windows: [publicWindow(result)], note: null };
+    }
     const window = await readWindow({ ownPids });
     if (capture) return await readWindow({ target: window, capture: true, ownPids });
     S.picker = { list: [window], at: Date.now() };
@@ -491,6 +501,23 @@ async function macWindow(opts) {
   S.appshotDriver = driver;
   try {
     return await readWindow({ ...opts, platform: "darwin", driver, current: () => !S.quitting && S.appshotDriver === driver, encodeImage: (bytes) => {
+      const image = nativeImage.createFromBuffer(bytes);
+      if (image.isEmpty()) throw new Error(i18nText("macshot.decodeFailed"));
+      const size = image.getSize();
+      if (Math.max(size.width, size.height) > 1920) throw new Error(i18nText("macshot.captureInvalid"));
+      return image.toJPEG(80);
+    } });
+  } finally { if (S.appshotDriver === driver) S.appshotDriver = null; }
+}
+
+/** Linux: the window in front (or `target`, checked again) through a private driver of its own (cua/frontmost-linux.js). */
+async function linuxWindow(opts) {
+  if (!installed()) throw new Error(i18nText("frontmost.linuxDriverRequired"));
+  if (S.appshotDriver || S.quitting) throw new Error(i18nText("macshot.busyClosing"));
+  const driver = S.makeDriver({ dir: path.join(workDir(), "appshot"), locate });
+  S.appshotDriver = driver;
+  try {
+    return await readLinuxWindow({ ...opts, driver, known: S.known, current: () => !S.quitting && S.appshotDriver === driver, encodeImage: (bytes) => {
       const image = nativeImage.createFromBuffer(bytes);
       if (image.isEmpty()) throw new Error(i18nText("macshot.decodeFailed"));
       const size = image.getSize();
@@ -536,7 +563,7 @@ function stopPicker() {
   if (S.pickerDriver) S.pickerDriver.stop().catch(() => {});
 }
 
-/** pid -> what the manifest names: the absolute executable (Windows) or the bundle id (macOS). */
+/** pid -> what the manifest names: the absolute executable (Windows, Linux) or the bundle id (macOS). */
 async function appIdentity(pid) {
   if (IS_WIN) {
     const exe = await executablePath(pid);
@@ -554,6 +581,13 @@ async function appIdentity(pid) {
     if (!id) throw new Error(i18nText("U0168"));
     if (W.isPasswordManager({ bundleId: id })) throw new Error(i18nText("U0137"));
     return { bundleId: id };
+  }
+  if (IS_LINUX) {
+    const exe = executableOf(pid);
+    if (!exe) throw new Error(i18nText("U0165"));
+    if (W.samePath(exe, process.execPath, "linux")) throw new Error(i18nText("U0166"));
+    if (W.isPasswordManager({ executable: exe })) throw new Error(i18nText("U0137"));
+    return { executable: exe };
   }
   throw new Error(i18nText("A0106"));
 }
@@ -574,6 +608,7 @@ async function giveGrant(o) {
   if (!S.fixture && w.executable) {
     const opts = { target: w, ownPids: new Set([process.pid, ...app.getAppMetrics().map((x) => x.pid)]) };
     if (IS_MAC) await macWindow({ ...opts, validateOnly: true });
+    else if (IS_LINUX) await linuxWindow(opts);
     else await readWindow(opts);
   }
   const g = G.makeGrant({ agent, profile, app: w.app, window: { id: w.id, pid: w.pid, title: w.title }, foreground: x.foreground });

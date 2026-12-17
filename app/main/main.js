@@ -10,6 +10,17 @@ if (process.argv.some((a) => /^--(shot|shot-pet|fixture)(=|$)/.test(a))) {
   });
 }
 const { app, BrowserWindow, WebContentsView, ipcMain, protocol, net, shell, dialog, nativeImage } = require("electron");
+// Linux, Wayland session: the Deck's windows go through XWayland when there is one (main/linux-session.js says why).
+// Chromium has picked its display server before this script runs, so the process starts itself again in place with
+// the choice on its command line: same pid, same terminal, and the lock and the windows come after this line.
+const OZONE = require("./linux-session").ozonePlatform();
+if (OZONE) {
+  try {
+    process.execve(process.execPath, [process.execPath, ...process.argv.slice(1), `--ozone-platform=${OZONE}`]);
+  } catch (e) {
+    console.error(`display: staying on Wayland (${(e && e.message) || e})`); // the Deck still runs; see linux-session.js
+  }
+}
 const fs = require("fs");
 const path = require("path");
 const { pathToFileURL } = require("url");
@@ -215,7 +226,10 @@ function hostList() {
 function syncHosts() {
   if (!settings || FIXTURE || WS_SHOT) return;
   const r = hosts.sync(hostList());
-  views.prune(settings.data.hosts.length ? settings.data.hosts.map((h) => h.id) : hostList().map((h) => h.id)); // kept pages: the saved hosts'
+  // kept pages: the saved hosts'. A profile without any host keeps its one page ("", made with the window): that is
+  // the first-run page, and the first saved host adopts it. Pruning it left a new install with an empty window.
+  const kept = settings.data.hosts.length ? settings.data.hosts.map((h) => h.id) : hostList().map((h) => h.id);
+  views.prune(kept.length ? kept : [""]);
   for (const id of r.removed) desktop.dropHost(id);
   if (r.added.length || r.removed.length || r.changed.length) pushHostStatus();
 }

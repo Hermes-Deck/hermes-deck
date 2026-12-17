@@ -5,6 +5,7 @@
   "license": "MIT",
   "description": "Hermes Deck: Telegram-based cockpit for the agent fleet (chats + live activity, fleet health, token use).",
   "author": "Hermes Deck contributors",
+  "homepage": "https://github.com/Hermes-Deck/hermes-deck",
   "main": "main/main.js",
   "scripts": {
     "start": "electron .",
@@ -17,6 +18,8 @@
     "dist": "node scripts/copy-fonts.js && node scripts/build-info.js && electron-builder --publish never && node scripts/checksums.js",
     "dist:win": "node scripts/copy-fonts.js && node scripts/build-info.js && electron-builder --win --publish never && node scripts/checksums.js",
     "dist:mac": "node scripts/copy-fonts.js && node scripts/build-info.js && electron-builder --mac --publish never && node scripts/checksums.js",
+    "dist:linux": "node scripts/copy-fonts.js && node scripts/build-info.js && electron-builder --linux --publish never && node scripts/checksums.js",
+    "dist:appimage": "node scripts/copy-fonts.js && node scripts/build-info.js && electron-builder --linux AppImage --publish never",
     "checksums": "node scripts/checksums.js"
   },
   "dependencies": {

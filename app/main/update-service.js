@@ -7,7 +7,7 @@ const { execFile, spawn } = require("child_process");
 const fs = require("fs");
 const path = require("path");
 const { t: i18nText } = require("../renderer/i18n");
-const { UpdateChecker, buildInfo, CANONICAL_REPO } = require("./update-check");
+const { UpdateChecker, buildInfo, linuxPackage, CANONICAL_REPO } = require("./update-check");
 
 const EVERY_MS = 6 * 60 * 60 * 1000;
 const FIRST_MS = 20 * 1000;
@@ -109,6 +109,9 @@ function initUpdates({ ipc, settings, send, notify, quit, openSettings = () => {
     installSupported: process.platform !== "win32" || (app.isPackaged && windowsInstallSupported(process.execPath, app.getPath("userData"), process.env.LOCALAPPDATA, app.getPath("appData"))),
     // the running bundle (…/Hermes Deck.app/Contents/MacOS/…); a dev run (electron .) has none
     appBundle: process.platform === "darwin" && app.isPackaged ? ((/^(.+?\.app)\/Contents\/MacOS\//.exec(process.execPath) || [])[1] || "") : "",
+    // Linux: how this copy was installed decides what an update may do (an AppImage replaces its own file)
+    linuxPackage: linuxPackage({ packaged: app.isPackaged }),
+    appImage: process.platform === "linux" && app.isPackaged ? process.env.APPIMAGE || "" : "",
     workDir: app.getPath("userData"),
     run,
     has,
@@ -181,7 +184,8 @@ function initUpdates({ ipc, settings, send, notify, quit, openSettings = () => {
     } catch (e) {
       announce();
       // macOS: the checksum-verified zip is downloaded; open its folder so the user can install it by hand
-      if (/^updates\.manual(Downloaded|Built)$/.test(e.message) && e.file && fs.existsSync(e.file)) shell.showItemInFolder(e.file);
+      // (Linux: the deb or tar.gz, or an AppImage whose folder this user cannot write)
+      if (/^updates\.manual(Downloaded|Built|Deb|Tar|AppImage)$/.test(e.message) && e.file && fs.existsSync(e.file)) shell.showItemInFolder(e.file);
       return { ok: false, error: /^updates\./.test(e.message) ? e.message : "updates.failed", detail: e.detail || (/^updates\./.test(e.message) ? "" : e.message) };
     } finally {
       confirming = false;

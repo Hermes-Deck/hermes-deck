@@ -19,6 +19,7 @@ function checkedWindow(raw, { ownPids = new Set(), ownExecutable = process.execP
 async function readWindow(opts = {}) {
   const { target = null, capture = false, platform = process.platform, run = runFile, ownPids, ownExecutable } = opts;
   if (platform === "darwin") return require("./frontmost-mac").readMacWindow(opts);
+  if (platform === "linux") return require("./frontmost-linux").readLinuxWindow(opts);
   if (platform !== "win32") throw new Error(i18nText("frontmost.windowsOnlyNow"));
   // Electron reads this from app.asar too; PowerShell cannot execute an asar path directly.
   const script = PROCESS_PATH_SCRIPT + fs.readFileSync(path.join(__dirname, "frontmost.ps1"), "utf8");

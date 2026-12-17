@@ -25,7 +25,8 @@ test("frontmost resolves one identity, keeps own/password blocks and rechecks ca
   assert.throws(() => checkedWindow({ ...RAW, executable: "C:\\Apps\\Bitwarden.exe" }), /Parola/);
   assert.throws(() => checkedWindow(RAW, { ownPids: new Set([4242]) }), /kendi/);
   assert.throws(() => checkedWindow(RAW, { ownExecutable: RAW.executable.toUpperCase() }), /kendi/);
-  await assert.rejects(readWindow({ platform: "linux", run }), /Windows ve macOS/);
+  await assert.rejects(readWindow({ platform: "freebsd", run }), /Windows, macOS ve Linux/);
+  await assert.rejects(readWindow({ platform: "linux", run }), /Önce sürücüyü kur/, "Linux reads through the driver (test/cua-linux.test.js)");
   await assert.rejects(readWindow({ platform: "win32", run, target: { ...target, pid: 77 }, capture: true }), /değişti/);
   const script = fs.readFileSync(path.join(__dirname, "../main/cua/frontmost.ps1"), "utf8");
   assert.ok(!/EnumWindows|CopyFromScreen|Get-Process\s*(?:\||;|\n)/.test(script));

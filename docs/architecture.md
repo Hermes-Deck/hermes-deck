@@ -10,7 +10,7 @@ This document describes the code on `main`. What each feature does for the user 
 |---|---|---|---|
 | hermes-deck plugin | agent host, inside each Hermes profile | `hermes-plugin/hermes-deck/` | Events part: appends one JSON line per turn, tool call, API call and sub-agent, writes a gateway and cron snapshot every 30 s, and fences `computer_use` when a profile opts into the bot screen. Bridge part: live session snapshots and a private control socket that `stream.py` relays to the Deck's direct connection. |
 | relay | agent host | `relay/` | Tails the plugin's files, keeps the session model and token rollups, reads message history on demand, routes agent browsers and bot-screen sessions to devices. |
-| app | your Windows or macOS desktop | `app/` | Direct Hermes connection, live activity views, usage, Telegram client, agent browsers, desktop control, status pet, tray and notifications. |
+| app | your Windows, macOS or Linux desktop | `app/` | Direct Hermes connection, live activity views, usage, Telegram client, agent browsers, desktop control, status pet, tray and notifications. |
 
 ### hermes-deck plugin
 
@@ -512,7 +512,7 @@ The app's data folder is Electron's `userData` for the name `hermes-deck`: `%APP
 
 1. **Trigger.** Every push to `main` checks `app/package.json` `version`: if `v<version>` has no published release, the run releases it; otherwise it stops after the `version` job. A pushed tag `vX.Y.Z` that equals the version releases that commit (a mismatching tag fails). If the tag already exists on another commit, a `main` push is skipped with a warning: bump the version instead of moving a tag. A manual run (Actions > Release > Run workflow) does the same for the selected ref and can keep the result as a draft (`draft` input).
 2. **Gate.** The `test` job calls [`ci.yml`](../.github/workflows/ci.yml) (JS syntax, app and relay tests on Node 22 and 24, plugin tests) on the commit being released. A failure stops the release.
-3. **Build.** Two jobs: `windows-latest` runs `npm run dist:win` (NSIS installer and zip, x64) and `macos-latest` runs `npm run dist:mac` (dmg and zip for arm64 and x64). Both use Node 24, `npm ci`, and `CSC_IDENTITY_AUTO_DISCOVERY=false`. Artifacts are kept for 7 days.
+3. **Build.** Three jobs: `windows-latest` runs `npm run dist:win` (NSIS installer and zip, x64), `macos-latest` runs `npm run dist:mac` (dmg and zip for arm64 and x64) and `ubuntu-latest` runs `npm run dist:linux` (AppImage, deb and tar.gz for x64 and arm64). All use Node 24, `npm ci`, and `CSC_IDENTITY_AUTO_DISCOVERY=false`. Artifacts are kept for 7 days.
 4. **Publish.** The `release` job downloads both, adds the source archive `hermes-deck-<version>-source.tar.gz` (`git archive`), writes `SHA256SUMS.txt` for all files, attests their build provenance (`actions/attest-build-provenance`), creates the release as a draft (or refreshes an existing draft's files) with this version's section of `CHANGELOG.md` as notes (the first lines of the non-merge commits since the previous release when that section is missing), then publishes it and marks it latest.
 
 What the builds are ([`electron-builder.yml`](../app/electron-builder.yml)):

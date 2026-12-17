@@ -6,7 +6,7 @@
 
 Hermes Deck is a desktop app for [Hermes Agent](https://github.com/NousResearch/hermes-agent). It lets you chat with
 your Hermes agents, see what they are doing right now (thinking, tools, sub-agents), steer or stop them, and keep an
-eye on usage and subscription limits, all from one window on your Windows or macOS computer. It connects to the
+eye on usage and subscription limits, all from one window on your Windows, macOS or Linux computer. It connects to the
 Hermes instance you already run, over SSH, WSL or locally, through a small Hermes plugin. An optional relay on the
 Hermes host adds a live view of every agent, host-wide usage, and letting agents use a browser or one window on your
 computer, both off until you allow them. Telegram is optional.
@@ -58,7 +58,7 @@ Hermes + Deck plugin ←── SSH / WSL / local ──→ Deck app
 |---|---|---|
 | Hermes plugin | The Hermes host, inside each Hermes profile | [hermes-plugin/hermes-deck](hermes-plugin/hermes-deck/README.md) |
 | Relay (optional) | The Hermes host | [relay](relay/), guide: [docs/relay.md](docs/relay.md) |
-| Desktop app | Your Windows or macOS computer | [app](app/) |
+| Desktop app | Your Windows, macOS or Linux computer | [app](app/) |
 
 More: [docs/architecture.md](docs/architecture.md).
 
@@ -108,6 +108,8 @@ finished; a restart also ends background sub-agents. Options: [plugin README](he
 | Windows x64 | `Hermes-Deck-<version>-Setup.exe` (recommended) or `Hermes-Deck-<version>-win-x64.zip` |
 | macOS Apple Silicon | `Hermes-Deck-<version>-mac-arm64.dmg` |
 | macOS Intel | `Hermes-Deck-<version>-mac-x64.dmg` |
+| Linux x64 | `Hermes-Deck-<version>-linux-x86_64.AppImage` (any distribution; updates itself), `-linux-amd64.deb` (Debian, Ubuntu) or `-linux-x64.tar.gz` |
+| Linux arm64 | `Hermes-Deck-<version>-linux-arm64.AppImage`, `-linux-arm64.deb` or `-linux-arm64.tar.gz` |
 
 Builds are not code-signed (macOS builds are ad-hoc signed, not notarized). Check the download against the release's
 `SHA256SUMS.txt` first:
@@ -118,11 +120,14 @@ Get-FileHash .\Hermes-Deck-<version>-Setup.exe -Algorithm SHA256
 
 ```bash
 shasum -a 256 Hermes-Deck-<version>-mac-arm64.dmg
+sha256sum Hermes-Deck-<version>-linux-x86_64.AppImage
 ```
 
 On Windows, Setup installs per user without admin rights and adds Start menu and Desktop shortcuts (Windows
 notifications need the Start menu shortcut). On macOS, drag the app to Applications. SmartScreen or Gatekeeper asks
-once; approve only a download you verified.
+once; approve only a download you verified. On Linux, make the AppImage executable and start it
+(`chmod +x Hermes-Deck-*.AppImage`), or install the package with `sudo apt install ./Hermes-Deck-<version>-linux-amd64.deb`;
+details, Wayland and what differs from the other systems: [docs/linux.md](docs/linux.md).
 
 **3. First-start setup.** The app walks you through:
 
@@ -174,7 +179,8 @@ More: [SECURITY.md](SECURITY.md) (reporting vulnerabilities) and [docs/security.
 
 ## Documentation
 
-- [Features](docs/features.md), [compatibility](docs/compatibility.md), [updating](docs/updating.md)
+- [Features](docs/features.md), [compatibility](docs/compatibility.md), [updating](docs/updating.md),
+  [Linux](docs/linux.md)
 - [Relay and device tools](docs/relay.md), [host-wide usage](docs/host-usage.md), [agent spaces](docs/agent-spaces.md)
 - [Architecture](docs/architecture.md), [desktop-control protocol](docs/bot-screen-protocol.md),
   [security notes](docs/security.md)

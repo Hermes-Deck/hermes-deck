@@ -1,6 +1,7 @@
 # Installers for people who just want to run Hermes Deck (G3). From app/:
 #   npm run dist:win   Windows x64: NSIS installer (per user, no admin) + portable zip
 #   npm run dist:mac   macOS arm64 + x64: dmg + zip, ad-hoc signed (no Apple Developer ID)
+#   npm run dist:linux Linux x64 + arm64: AppImage, deb and tar.gz
 #   npm run dist       the targets of the current OS
 # Each script copies the fonts first and writes dist/SHA256SUMS.txt last. Release builds run in
 # .github/workflows/release.yml.
@@ -38,7 +39,7 @@ publish: null # no update feed, so no repository details are written into the ap
 # ships; the real bridge starts ssh, python or wsl, and agent browsers start the system Chrome/Edge.)
 # Security audit L8: with onlyLoadAppFromAsar, ASAR integrity validation makes a tampered app.asar fail to
 # load (Windows: Electron 30+, hash written into the exe's resources; macOS: into Info.plist; electron-builder
-# 26 computes it). Cookie encryption: the deck itself keeps no cookies worth reading (agent browsers are
+# 26 computes it). Electron has no ASAR integrity check on Linux: there the fuse is set and does nothing. Cookie encryption: the deck itself keeps no cookies worth reading (agent browsers are
 # separate Chrome/Edge profiles), so turning it on costs nothing; it is one-way, which is fine here.
 electronFuses:
   runAsNode: false
@@ -88,3 +89,44 @@ mac:
 
 dmg:
   writeUpdateInfo: false
+
+# Linux: one AppImage (runs anywhere, updates itself in place: main/update-check.js), a deb for Debian/Ubuntu
+# (menu entry, icons, dependencies from apt) and a plain tar.gz for everything else.
+linux:
+  icon: build/icon.png # electron-builder scales it to the hicolor sizes
+  category: Network
+  synopsis: Desktop cockpit for your Hermes agents
+  executableName: hermes-deck
+  maintainer: Hermes Deck contributors <hermes-deck@users.noreply.github.com>
+  desktop:
+    entry:
+      # Electron names the X11/Wayland window class after package.json "name", not productName; the dock,
+      # the launcher badge (main/desktop.js) and autostart (main/autostart.js) all match on it.
+      StartupWMClass: hermes-deck
+      Keywords: hermes;agent;ai;telegram;
+      Comment: Desktop cockpit for your Hermes agents
+  target:
+    - target: AppImage
+      arch: [x64, arm64]
+    - target: deb
+      arch: [x64, arm64]
+    - target: tar.gz
+      arch: [x64, arm64]
+  artifactName: Hermes-Deck-${version}-linux-${arch}.${ext}
+
+deb:
+  # electron-builder's own list plus a secret service client: safeStorage keeps the relay token, the Telegram
+  # session and the device key in the keyring (GNOME Keyring or KWallet), and warns when there is none.
+  depends:
+    - libgtk-3-0
+    - libnotify4
+    - libnss3
+    - libxss1
+    - libxtst6
+    - xdg-utils
+    - libatspi2.0-0
+    - libuuid1
+    - libsecret-1-0
+  recommends:
+    - libappindicator3-1 | libayatana-appindicator3-1 # the tray icon on GNOME and Ubuntu
+    - gnome-keyring | kwalletmanager | keepassxc

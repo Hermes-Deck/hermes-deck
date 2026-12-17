@@ -20,6 +20,7 @@ const { createUpdateNotice } = require("./updates");
 const { badgeText, badgeCount, badgePng } = require("./taskbar-badge");
 
 const IS_WIN = process.platform === "win32";
+const IS_LINUX = process.platform === "linux";
 // Telegram chat, a Hermes session from the bridge, or an agent's Workspace tab (ws:<profile>: a robot check)
 const KEY_RE = /^(?:(u|t)\d+|hs:[\w.:-]{1,200}|ws:[a-z0-9][a-z0-9_-]{0,63})$/;
 const APP_ID = "io.github.hermes-deck"; // = appId in electron-builder.yml
@@ -402,8 +403,9 @@ function sessionDone(s, source) {
 // --- taskbar badge ----------------------------------------------------------------------------------
 // How many chats wait for the user (new replies + questions) on the app's taskbar button: Windows overlays a small
 // disc with the number on the icon, macOS and Linux show the count as the dock/launcher badge. A count that grows
-// while the deck is in the background also flashes the taskbar button (macOS: one dock bounce) when
-// notifications are on. Settings > Desktop > "Badge on the taskbar icon".
+// while the deck is in the background also flashes the taskbar button (macOS: one dock bounce; Linux: the window's
+// "demands attention" hint, which the taskbar or dock shows its own way) when notifications are on. The Linux count
+// uses the launcher API (Ubuntu's dock, KDE Plasma, Dash to Dock); a desktop without it simply shows none. Settings > Desktop > "Badge on the taskbar icon".
 const badge = { text: null, count: 0, attention: null, seen: false }; // seen: the first summary came (no flash for it)
 
 function applyBadge() {
@@ -414,7 +416,7 @@ function applyBadge() {
   const grew = badge.seen && count > badge.count; // the counts at start-up are not news
   badge.count = count;
   if (grew && !inFront() && flags().notifications) {
-    if (IS_WIN) S.win.flashFrame(true); // stops when the window is focused (focus handler below)
+    if (IS_WIN || IS_LINUX) S.win.flashFrame(true); // stops when the window is focused (focus handler below)
     else if (process.platform === "darwin" && app.dock) badge.attention = app.dock.bounce("informational");
   }
   if (text === badge.text) return;
@@ -428,7 +430,7 @@ function applyBadge() {
 }
 
 function clearAttention() {
-  if (IS_WIN && S.win && !S.win.isDestroyed()) S.win.flashFrame(false);
+  if ((IS_WIN || IS_LINUX) && S.win && !S.win.isDestroyed()) S.win.flashFrame(false);
   if (badge.attention !== null && app.dock) app.dock.cancelBounce(badge.attention);
   badge.attention = null;
 }

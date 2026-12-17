@@ -20,6 +20,7 @@ const KEY_RE = /^(?:(u|t)\d+|hs:[\w.:-]{1,200})$/; // the chat a bubble opens (s
 // Windows can drop an always-on-top window back among ordinary windows without telling Electron (seen: the pet
 // behind Discord while isAlwaysOnTop() still said true). Re-applying the level restores it; moveTop() does not.
 const KEEP_TOP_MS = 5000;
+const POINTER_MS = 80; // Linux: how often the cursor position is read while the pet is shown
 
 /** The fleet summary in words, as tagged parts: the pet's bar colours them, the tray tooltip joins them. */
 function statusParts(s) {
@@ -199,6 +200,7 @@ class Pet {
     if (!shot) {
       win.setAlwaysOnTop(this._options().alwaysOnTop, "screen-saver");
       if (process.platform === "win32") this._keepTop(win);
+      if (process.platform === "linux") this._watchPointer(win);
       if (process.platform === "darwin") win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
       win.setIgnoreMouseEvents(true, { forward: true }); // transparent parts pass clicks through
       win.once("ready-to-show", () => win.showInactive());
@@ -213,6 +215,32 @@ class Pet {
       if (!win.isDestroyed() && this._options().alwaysOnTop) win.setAlwaysOnTop(true, "screen-saver");
     }, KEEP_TOP_MS);
     win.on("closed", () => clearInterval(timer));
+  }
+
+  /**
+   * Linux: a click-through window gets no pointer events (Electron forwards them only on Windows and macOS), so the
+   * page would never learn the pointer is over the pet. Main follows the cursor instead and, while it is over the
+   * pet's window, asks the page what lies under it ("pet:probe"); the page answers with pet:interactive as usual.
+   * A pointer that left the window always ends the interactive state, so a missed event never leaves a see-through
+   * window swallowing clicks.
+   */
+  _watchPointer(win) {
+    const timer = setInterval(() => this._pointerTick(win), POINTER_MS);
+    win.on("closed", () => clearInterval(timer));
+  }
+
+  _pointerTick(win) {
+    if (win.isDestroyed() || this.win !== win || this.shot || this.drag) return;
+    const p = screen.getCursorScreenPoint();
+    const b = win.getBounds();
+    if (p.x < b.x || p.y < b.y || p.x >= b.x + b.width || p.y >= b.y + b.height) {
+      this.probed = null;
+      if (this.interactive) this._interactive(false);
+      return;
+    }
+    if (this.probed && this.probed.x === p.x && this.probed.y === p.y) return; // the pointer rests: nothing new to ask
+    this.probed = p;
+    win.webContents.send("pet:probe", { x: p.x - b.x, y: p.y - b.y });
   }
 
   /** Default spot: the bottom-right corner of the primary display's work area. */
