@@ -330,6 +330,20 @@ test("close: every page unloads before the window goes; a page that holds finish
   assert.equal(done, true);
 });
 
+test("new install: the first-run page made with the window survives the start (no host saved, nothing configured)", () => {
+  const h = harness({ activeHost: "" });
+  h.settings.data.hosts = [];
+  // the app's own order (main.js whenReady): the window and its page first, then the hosts' runtimes
+  h.views.apply(h.access.paneState());
+  const page = h.pageOf("");
+  h.access.syncHosts();
+  h.access.attachPrimary();
+  assert.equal(h.views.pageOf(""), page, "the page the window opened with is still there");
+  assert.equal(page.wc.destroyed, false);
+  assert.deepEqual(h.views.shownHosts(), [""]);
+  assert.equal(page.view.visible, true);
+});
+
 test("first host: the page made before any host was saved becomes that host's page (no reload mid first-run)", () => {
   const h = harness({ activeHost: "" });
   h.settings.data.hosts = [];

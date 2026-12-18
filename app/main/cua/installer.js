@@ -136,10 +136,13 @@ function findFile(dir, name, depth = 3) {
   return null;
 }
 
+const sha256File = (file) => crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+
 class Installer {
   /**
    * @param {object} o
-   * @param {string} o.dir        Windows: %LOCALAPPDATA%\hermes-deck\cua-driver; macOS: userData/cua-driver (records only)
+   * @param {string} o.dir        Windows: %LOCALAPPDATA%\hermes-deck\cua-driver; macOS: userData/cua-driver (records only);
+   *                              Linux: userData/cua-driver (the driver itself, one folder per version)
    * @param {string} [o.platform] process.platform
    * @param {string} [o.arch]     process.arch
    * @param {object[]} o.pins     pins.PINS
@@ -151,7 +154,7 @@ class Installer {
   constructor({ dir, platform = process.platform, arch = process.arch, pins, fetch: fetchFn = globalThis.fetch, run = runFile, home = os.homedir(), systemApps = "/Applications" }) {
     Object.assign(this, { dir, platform, arch, pins, fetchFn, run, home, systemApps });
     this.file = path.join(dir, "installed.json");
-    this.verified = new Map(); // Windows: folder -> mtime signature that passed the check (one check per change)
+    this.verified = new Map(); // Windows, Linux: folder -> mtime signature that passed the check (one check per change)
   }
 
   pin() {
@@ -191,6 +194,7 @@ class Installer {
         return { status: "error", error: e.message, app };
       }
     }
+    if (this.platform === "linux") return this._detectLinux(rec);
     if (this.platform !== "win32") return { status: "missing" };
     let found = null;
     if (rec && rec.bin && fs.existsSync(rec.bin)) found = { version: rec.version || null, bin: rec.bin, source: "deck" };
@@ -203,6 +207,31 @@ class Installer {
       return { status: "error", error: e.message, bin: found.bin };
     }
     return { status: "installed", ...found };
+  }
+
+  /**
+   * Linux: only the driver this Deck installed counts (its record names the binary and its SHA-256). There is
+   * no publisher signature to check a stray folder against, so one without a record is never run.
+   */
+  _detectLinux(rec) {
+    if (!rec || !rec.bin) return { status: "missing" };
+    if (!fs.existsSync(rec.bin)) return { status: "error", error: i18nText("U0178") };
+    try {
+      this._checkLinuxBinary(rec.bin, rec.binSha256);
+    } catch (e) {
+      return { status: "error", error: e.message, bin: rec.bin };
+    }
+    return { status: "installed", version: rec.version || null, bin: rec.bin, source: "deck" };
+  }
+
+  /** The binary is the file that was installed: same SHA-256 (hashed once per change of the folder). */
+  _checkLinuxBinary(bin, want) {
+    const folder = path.dirname(bin);
+    const stamp = this._stamp(folder);
+    if (this.verified.get(folder) === stamp) return;
+    const st = fs.lstatSync(bin);
+    if (!st.isFile() || !/^[0-9a-f]{64}$/.test(String(want || "")) || sha256File(bin) !== want) throw new Error(i18nText("cua.linuxChanged"));
+    this.verified.set(folder, stamp);
   }
 
   /** A version folder under dir holding cua-driver.exe: the pinned version first, else the newest. */
@@ -269,6 +298,7 @@ class Installer {
     onProgress({ phase: "unpack" });
     if (this.platform === "win32") await this._installWin(buf, pin);
     else if (this.platform === "darwin") await this._installMac(buf, pin);
+    else if (this.platform === "linux") await this._installLinux(buf, pin);
     else throw new Error(i18nText("A0106"));
     return this.detect();
   }
@@ -322,6 +352,41 @@ class Installer {
     const probe = await this.run(bin, ["--version"], { timeout: 15000 });
     if (probe.code !== 0) throw new Error(i18nText("U0191", { v: (probe.stderr || probe.stdout).trim().slice(0, 160) || i18nText("U0120", { code: probe.code }) }));
     this._save({ version: pin.version, platform: pin.platform, bin, sha256: pin.sha256 });
+    await this.run(bin, ["telemetry", "disable"], { timeout: 15000 }); // best effort: older builds lack it
+  }
+
+  /** Linux: the checked archive is unpacked to <dir>/<version>/ (its one folder's contents); see pins.js on signatures. */
+  async _installLinux(buf, pin) {
+    fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 });
+    const target = path.join(this.dir, pin.version);
+    const staging = path.join(this.dir, `.unpack-${process.pid}`);
+    fs.rmSync(staging, { recursive: true, force: true });
+    fs.mkdirSync(staging, { recursive: true, mode: 0o700 });
+    try {
+      const archive = path.join(staging, "driver.tar.gz");
+      fs.writeFileSync(archive, buf, { mode: 0o600 });
+      const out = path.join(staging, "out");
+      fs.mkdirSync(out);
+      const tarBin = ["/usr/bin/tar", "/bin/tar"].find((p) => fs.existsSync(p)) || "tar";
+      // GNU tar and bsdtar both refuse members that would land outside the folder; ownership is never restored
+      const tar = await this.run(tarBin, ["-xzf", archive, "-C", out, "--no-same-owner"], { timeout: 120000 });
+      if (tar.code !== 0) throw new Error(i18nText("U0193", { v: tar.stderr.trim().slice(0, 160) }));
+      const top = fs.readdirSync(out, { withFileTypes: true });
+      const root = top.length === 1 && top[0].isDirectory() ? path.join(out, top[0].name) : out;
+      const unpacked = path.join(root, "cua-driver");
+      if (!fs.existsSync(unpacked) || !fs.lstatSync(unpacked).isFile()) throw new Error(i18nText("U0190"));
+      fs.chmodSync(unpacked, 0o755);
+      if (fs.existsSync(target)) fs.renameSync(target, `${target}.replaced-${Date.now()}`); // kept, never deleted
+      fs.renameSync(root, target);
+    } finally {
+      fs.rmSync(staging, { recursive: true, force: true });
+    }
+    const bin = path.join(target, "cua-driver");
+    const binSha256 = sha256File(bin);
+    const probe = await this.run(bin, ["--version"], { timeout: 15000 });
+    if (probe.code !== 0) throw new Error(i18nText("U0191", { v: (probe.stderr || probe.stdout).trim().slice(0, 160) || i18nText("U0120", { code: probe.code }) }));
+    this._save({ version: pin.version, platform: pin.platform, bin, sha256: pin.sha256, binSha256 });
+    this.verified.delete(target);
     await this.run(bin, ["telemetry", "disable"], { timeout: 15000 }); // best effort: older builds lack it
   }
 

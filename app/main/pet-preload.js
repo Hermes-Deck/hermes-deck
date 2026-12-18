@@ -18,6 +18,7 @@ contextBridge.exposeInMainWorld("pet", {
   onState: on("pet:state"),
   onEvent: on("pet:event"), // {kind: "reply"|"ask"|"done", agent, snippet, key, avatar?, quiet}
   onVisible: on("pet:visible"), // false while the window is hidden or minimized
+  onProbe: on("pet:probe"), // Linux: {x, y} in the window, where main's cursor poll saw the pointer (main/pet.js)
   ready: () => ipcRenderer.send("pet:ready"),
   rendered: () => ipcRenderer.send("pet:rendered"),
   open: (key) => ipcRenderer.send("pet:open", typeof key === "string" ? key : null), // a bubble passes its chat

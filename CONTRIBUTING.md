@@ -174,7 +174,7 @@ When the release commit reaches `main` (fast-forward push), the release is publi
    stops. A push that does not change the version releases nothing.
 2. It runs the full CI suite on that commit; a failure stops the release.
 3. It builds the installers on Windows (`npm run dist:win`: NSIS Setup and ZIP, x64) and macOS (`npm run dist:mac`:
-   DMG and ZIP, arm64 and x64), unsigned (`CSC_IDENTITY_AUTO_DISCOVERY=false`).
+   DMG and ZIP, arm64 and x64) and Linux (`npm run dist:linux`: AppImage, deb and tar.gz, x64 and arm64), unsigned (`CSC_IDENTITY_AUTO_DISCOVERY=false`).
 4. It collects the installers, adds a source archive `hermes-deck-<version>-source.tar.gz` (`git archive`), writes
    `SHA256SUMS.txt` for all of them, attests build provenance (`actions/attest-build-provenance`), creates the GitHub
    release `v<version>` with the `## [<version>]` section of `CHANGELOG.md` as notes (falling back to the commit list

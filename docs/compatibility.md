@@ -49,15 +49,15 @@ instead of affecting the agent.
 | Part | Supported |
 |---|---|
 | Desktop app installers | Windows x64 (`Setup.exe` or ZIP), macOS Apple Silicon and Intel (DMG or ZIP) |
-| Desktop app from source | Anything Electron runs on; Windows and macOS are the tested targets |
+| Desktop app from source | Anything Electron runs on; Windows, macOS and Linux (x64, arm64) are the built targets. Linux: [linux.md](linux.md) |
 | Hermes host, direct connection | Linux, macOS, or WSL on Windows. Native Windows Hermes runs only the plugin's events part (the bridge needs Unix sockets). |
 | Relay | Linux (systemd user unit) or macOS (launchd agent); any OS with Node.js for a foreground run |
 | Agent spaces, own desktop per agent | Linux or macOS agent host; the desktops run in Docker on the agent host (Docker or colima) or on a Deck computer (Docker Desktop) |
 | Agent spaces, shared agent desktop (shared and overflow modes) | macOS agent host (cua-spacesd is a macOS app) |
-| Desktop control on your device | Windows and macOS |
-| Agent browsers on your device | Windows or macOS (also Linux source runs) with Chrome, Chromium or Edge installed |
+| Desktop control on your device | Windows, macOS and Linux (X11 windows; see [linux.md](linux.md)) |
+| Agent browsers on your device | Windows, macOS or Linux with Chrome, Chromium or Edge installed |
 
-Connection modes in the app: **SSH** (another machine) from Windows or macOS, **WSL** on Windows, **Local** on macOS
+Connection modes in the app: **SSH** (another machine) from Windows, macOS or Linux, **WSL** on Windows, **Local** on macOS
 and Linux.
 
 ## Runtimes

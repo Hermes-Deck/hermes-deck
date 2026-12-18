@@ -6,6 +6,10 @@ The desktop app, relay and Hermes plugin share one version number.
 
 ## [Unreleased]
 
+- Linux desktop app (x64 and arm64): AppImage, deb and tar.gz builds. The AppImage updates itself in place (checked against `SHA256SUMS.txt`, old file restored if the new one does not start); a deb or tar.gz copy downloads the checked package and shows it. **Start at login** writes an XDG autostart entry. The status pet, tray, notifications, taskbar attention and the Stop shortcut work as on the other systems; in a Wayland session the app runs through XWayland. Details and limits: [docs/linux.md](docs/linux.md).
+- Linux: desktop control (**Hand to agent**, the Screen tab, **Attach window capture**) with the pinned cua-driver 0.33.3 for X11 windows. Linux driver builds carry no publisher signature, so the download is checked against its pinned SHA-256 and the installed driver's own hash is checked again on every start.
+- First start: a new install with no host saved showed an empty window instead of the setup (the first-run page was closed again right after it was made). The setup now appears on every system.
+
 ## [1.3.1] - 2026-11-29
 
 - Picture viewer (Hermes and Telegram chats): a click anywhere outside the picture closes it, like **X**; before, only the narrow margin around the picture did, and the empty bands beside a tall or wide picture did nothing. **Save** moved from the top right corner to right above the picture's name, and the top bar holds only **X**.

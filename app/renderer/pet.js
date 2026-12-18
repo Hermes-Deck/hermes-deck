@@ -191,6 +191,13 @@ var i18nLocale = typeof module === "object" && module.exports ? require("./i18n"
 
   // ---- hover bar: opens on hover (after a beat) or right-click, closes after the pointer leaves
   const report = () => pet.interactive(dragging || over.size > 0);
+  // Linux: the click-through window gets no pointer events, so main asks what lies under the pointer it saw; from
+  // the first yes on the window takes input and the listeners below report as on the other systems.
+  pet.onProbe((p) => {
+    const el = p && Number.isFinite(p.x) && Number.isFinite(p.y) ? document.elementFromPoint(p.x, p.y) : null;
+    const on = !!el && (hit.contains(el) || (open && bar.contains(el)) || (bubble.classList.contains("show") && bubble.contains(el)));
+    pet.interactive(dragging || over.size > 0 || on);
+  });
   function setOpen(on) {
     clearTimeout(timer);
     timer = 0;

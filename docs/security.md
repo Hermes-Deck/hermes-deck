@@ -9,7 +9,8 @@ How Hermes Deck handles credentials, data and device permissions. To report a vu
   as `tg.session.enc` using Electron `safeStorage`; saving a session fails when encryption is unavailable. Use
   **Settings → Telegram → Log out of Telegram** to revoke it remotely and clear the local session.
 - Other secrets (relay token, Telegram API hash, device key, GitHub token) use `safeStorage` when available. Settings
-  falls back to plain storage with a warning when it is not; Linux's `basic_text` backend is also flagged as weak.
+  falls back to plain storage with a warning when it is not; Linux's `basic_text` backend is also flagged as weak
+  (install GNOME Keyring, KWallet or another Secret Service provider to get encrypted storage there).
   The renderer only learns whether each secret is set.
 - The relay's shared token grants fleet, session and history access for every agent, not just one. Bind
   `DECK_RELAY_HOST` to loopback or a private network (a trusted LAN address only next to loopback, see

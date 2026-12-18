@@ -100,6 +100,8 @@ jobs:
             dist: dist:win
           - os: macos-latest # dmg + zip, arm64 and x64, ad-hoc signed
             dist: dist:mac
+          - os: ubuntu-latest # AppImage + deb + tar.gz, x64 and arm64
+            dist: dist:linux
     defaults:
       run:
         working-directory: app
@@ -132,10 +134,10 @@ jobs:
           TAG: ${{ needs.version.outputs.tag }}
         run: |
           shopt -s nullglob
-          files=(dist/*.exe dist/*.dmg dist/*.zip)
+          files=(dist/*.exe dist/*.dmg dist/*.zip dist/*.AppImage dist/*.deb dist/*.tar.gz)
           [ ${#files[@]} -gt 0 ] || { echo "::error::No installers in app/dist"; exit 1; }
           state() { gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq 'if .isDraft then "draft" else "published" end' 2>/dev/null || echo none; }
-          # Both matrix jobs may try to create the draft; the loser sees it on the next look.
+          # Every matrix job may try to create the draft; the losers see it on the next look.
           for i in 1 2 3 4 5 6; do
             case "$(state)" in
               draft) break ;;
@@ -168,7 +170,8 @@ jobs:
         run: |
           mkdir -p release
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir release \
-            --pattern '*.exe' --pattern '*.dmg' --pattern '*.zip'
+            --pattern '*.exe' --pattern '*.dmg' --pattern '*.zip' \
+            --pattern '*.AppImage' --pattern '*.deb' --pattern '*-linux-*.tar.gz'
           ls -la release
 
       - name: Source archive
@@ -181,9 +184,10 @@ jobs:
 
       - name: SHA256SUMS.txt
         run: |
-          # The installer checksum helper accepts exe/dmg/zip, not tar.gz. Append the source checksum explicitly.
+          # The checksum helper lists every download at the top of the folder: the installers, the Linux packages
+          # and (a .tar.gz like the Linux one) the source archive made above.
           node app/scripts/checksums.js release
-          (cd release && sha256sum hermes-deck-*-source.tar.gz >> SHA256SUMS.txt)
+          grep -q "  hermes-deck-.*-source\.tar\.gz$" release/SHA256SUMS.txt
           (cd release && sha256sum --check SHA256SUMS.txt)
 
       - name: Changelog section
@@ -229,6 +233,7 @@ jobs:
 
           - Windows: `Hermes-Deck-<version>-Setup.exe` (installer) or `-win-x64.zip` (no install)
           - macOS: `-mac-arm64.dmg` (Apple Silicon) or `-mac-x64.dmg` (Intel)
+          - Linux: `-linux-x86_64.AppImage` (any distribution, updates itself), `-linux-amd64.deb` (Debian, Ubuntu) or `-linux-x64.tar.gz`; `arm64` files for ARM computers
 
           Check a download against `SHA256SUMS.txt` before running it.
           EOF

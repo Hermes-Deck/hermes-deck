@@ -296,7 +296,7 @@ var i18nLocale = typeof module === "object" && module.exports ? require("./i18n"
     function render() {
       button.disabled = !!busyKey || (hermesMode() && ctx.hermesBusy());
       const isHermes = hermesMode();
-      const appshotSupported = /Win|Mac/i.test(navigator.platform);
+      const appshotSupported = /Win|Mac|Linux/i.test(navigator.platform);
       appshotButton.disabled = capturing || !!busyKey || (isHermes && ctx.hermesBusy()) || !appshotSupported;
       i18nBind(appshotButton, "title", appshotSupported ? "appshot.captureHelp" : "frontmost.windowsOnly");
       const key = chatKey();

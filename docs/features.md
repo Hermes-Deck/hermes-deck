@@ -287,8 +287,8 @@ the message is queued.
   [Large attachments](relay.md#large-attachments)); otherwise 25 MB each and 50 MB per message. App and plugin both
   enforce them.
 - **Window capture.** **Attach window capture** adds an image and the text of your frontmost window to the tray
-  (Windows and macOS; also **Ctrl+Alt+P** / **⌃⌥P**). Deck hides briefly while capturing; nothing is sent
-  automatically. Deck's own window and password managers are refused. On macOS this uses the verified cua-driver
+  (Windows, macOS and Linux; also **Ctrl+Alt+P** / **⌃⌥P**). Deck hides briefly while capturing; nothing is sent
+  automatically. Deck's own window and password managers are refused. On macOS and Linux this uses the verified cua-driver
   (see [Desktop control](#desktop-control-screen-tab)).
 - **Files from the agent.** When an agent offers a file in a Hermes chat, it appears as a chip with **Download**;
   after download, **Open** and **Show in folder**. Files go to **Settings → General → Downloads → Download folder**
@@ -412,7 +412,7 @@ answered. Other requests offer **Review in Hermes Deck**. An answer is never rep
   (navy)** or **Match the system**.
 - **Chat backgrounds.** One background picture per chat mode, built in or your own (**Choose image…**), with
   **Background dimming**. Your picture is copied into Deck's profile.
-- **Window.** **Keep running in tray on close** and **Start at login** (macOS: installed app only).
+- **Window.** **Keep running in tray on close** and **Start at login** (macOS: installed app only; Linux: an XDG autostart entry, see [linux.md](linux.md)).
 - **Languages.** English (default) and Turkish: **Settings → General → Language**, or in the first-start wizard.
 
 All of these are local to the app; nothing is sent anywhere.
@@ -550,7 +550,7 @@ screenshots reach the agent's model provider like any browser use.
 
 ## Desktop control (Screen tab)
 
-**What it is.** A Hermes agent using `computer_use` can work in **one window you hand over** on your Windows or macOS
+**What it is.** A Hermes agent using `computer_use` can work in **one window you hand over** on your Windows, macOS or Linux
 computer. The Work pane's **Screen** tab (formerly Bot screen) shows the frames the agent saw with its clicks marked, and an action log. **Hand to
 agent** opens a consent sheet where you choose the window; **Take control** pauses the agent; **Return control**
 hands it back; **Stop** (in the tab, the always-on-top bar, the tray, or **Ctrl+Alt+Shift+S** / **⌃⌥⌘S**) ends the

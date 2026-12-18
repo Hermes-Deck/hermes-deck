@@ -315,8 +315,9 @@ The build environment sets `DECK_UPDATE_CHANNEL`, clears `DECK_RELEASE_TAG`, and
 in a detached checkout. Source Test builds have channel `test`, branch `test/desktop-fixes`, the exact SHA,
 and no release tag. Returning to Stable therefore remains available without inventing a release version.
 
-This runs dependency scripts locally and requires git/npm plus a supported installed app. Linux cannot build
-or install through this updater. The first app containing this updater still needs a separately approved
+This runs dependency scripts locally and requires git/npm plus a supported installed app. On Linux only an
+AppImage builds and installs through this updater (it builds one AppImage and swaps the running file); a deb or
+tar.gz copy is updated with the package it came from. The first app containing this updater still needs a separately approved
 bootstrap installation; branch commits cannot add this feature to an older installed updater.
 
 - **Windows x64:** the normal installed app downloads the selected release's NSIS installer, checks it against
@@ -325,6 +326,13 @@ bootstrap installation; branch commits cannot add this feature to an older insta
 - **macOS arm64/x64:** the app verifies the release ZIP, validates the staged bundle, and uses the existing
   swap/rollback helper for a writable installed bundle. A development, translocated or read-only bundle uses
   the manual Finder handoff instead. Packages remain unsigned/not notarized as documented in the README.
+- **Linux x64/arm64:** what happens depends on how the app was installed. An **AppImage** downloads the release's
+  AppImage for its architecture, checks it against `SHA256SUMS.txt` and that it is an AppImage, stages it beside
+  the running file and, once the app has quit, a small `/bin/sh` helper swaps the two and starts the new one; the
+  old file is put back if the new app is not running 10 seconds later. If the AppImage's folder is not writable,
+  the checked file is shown in the file manager instead. A **deb** or **tar.gz** copy is never replaced from
+  inside the app (that needs the package manager, often root): the checked package is downloaded and shown, and
+  you install it (`sudo apt install ./<file>`) or unpack it yourself.
 
 ### Preparing a Test package (maintainers)
 

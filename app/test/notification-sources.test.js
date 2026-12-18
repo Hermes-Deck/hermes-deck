@@ -14,7 +14,7 @@ function rig({ platform = "linux", route = () => "banner" } = {}) {
   const settings = { data: { activeHost: "host-a", hosts: [{ id: "host-a", name: "Alpha" }, { id: "host-b", name: "Beta" }], desktop: { notifications: true, sound: true, notificationMode: "banner" } }, publicView() { return {}; }, update() {} };
   const win = new EventEmitter();
   Object.assign(win, { isDestroyed: () => false, isVisible: () => true, isMinimized: () => false,
-    isFocused: () => state.focus, show() {}, focus() {}, webContents: { send: (ch, m) => sent.push({ ch, m }) } });
+    isFocused: () => state.focus, show() {}, focus() {}, flashFrame() {}, setOverlayIcon() {}, webContents: { send: (ch, m) => sent.push({ ch, m }) } });
   const monitor = new EventEmitter(); monitor.getSystemIdleState = () => state.idle;
   class Notification extends EventEmitter {
     static isSupported() { return true; }

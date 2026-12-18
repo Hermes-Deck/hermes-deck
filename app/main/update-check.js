@@ -12,6 +12,12 @@
 //              staged beside the running bundle, then a detached /bin/sh helper waits for this process to exit, swaps
 //              the bundles and reopens the app; the old bundle comes back unless the new app is still running 10 s later. A dev
 //              run, a translocated or read-only bundle never gets replaced: the file is shown in Finder instead.
+//   Linux      depends on how this copy was installed (o.linuxPackage). An AppImage replaces its own file: the verified
+//              release AppImage (or the fresh build) is staged beside it, then a detached /bin/sh helper waits for this
+//              process to exit, swaps the files and starts the new one; the old file comes back unless the new app is
+//              still running 10 s later. A deb or tar.gz copy is never replaced from here (that needs the package
+//              manager, and often root): its verified package is downloaded and shown in the file manager. A dev run
+//              and a read-only folder get nothing installed.
 //
 // The built commit comes from main/build-info.json (scripts/build-info.js, packaged builds) or from git in a dev
 // checkout. GitHub access uses a token from GH_TOKEN / GITHUB_TOKEN, the saved one (Settings, encrypted), or the
@@ -61,6 +67,57 @@ mv "$target" "$failed" && mv "$old" "$target" && "\${DECK_OPEN:-open}" "$target"
 exit 1
 `;
 
+// argv: <pid> <AppImage> <staged>. The same contract as SWAP_SH for one file: the new app is started straight from the
+// file (its pid is the AppImage runtime, alive as long as the app), and DECK_SETTLE (10) s later it either still runs
+// (the backup goes) or the old file is put back and started. `--updated` marks a plain start for main.js.
+const LINUX_SWAP_SH = `#!/bin/sh
+pid="$1"; target="$2"; staged="$3"; old="$target.old-$$"; failed="$target.failed-$$"; i=0; new=""
+start() { "$target" --updated </dev/null >/dev/null 2>&1 & new=$!; }
+while kill -0 "$pid" 2>/dev/null; do
+  i=$((i + 1)); if [ "$i" -gt 600 ]; then rm -f "$staged"; exit 1; fi
+  sleep 0.1
+done
+if [ -e "$target" ] && ! mv "$target" "$old"; then rm -f "$staged"; start; exit 1; fi
+if ! mv "$staged" "$target"; then [ -e "$old" ] && mv "$old" "$target"; rm -f "$staged"; start; exit 1; fi
+start
+sleep "\${DECK_SETTLE:-10}"
+if kill -0 "$new" 2>/dev/null; then rm -f "$old"; exit 0; fi
+[ -e "$old" ] || exit 1
+mv "$target" "$failed" && mv "$old" "$target" && start
+exit 1
+`;
+// electron-builder's ${arch} in a Linux artifact name follows each format's own convention
+const LINUX_ASSET = {
+  appimage: { x64: "x86_64", arm64: "arm64", ext: "AppImage" },
+  deb: { x64: "amd64", arm64: "arm64", ext: "deb" },
+  tar: { x64: "x64", arm64: "arm64", ext: "tar.gz" },
+};
+
+/** true when the file starts like a type 2 AppImage: an ELF binary carrying the "AI\x02" mark. */
+function isAppImage(file) {
+  try {
+    const fd = fs.openSync(file, "r");
+    try {
+      const head = Buffer.alloc(11);
+      return fs.readSync(fd, head, 0, 11, 0) === 11 && head.subarray(0, 4).equals(Buffer.from([0x7f, 0x45, 0x4c, 0x46])) && head.subarray(8, 11).equals(Buffer.from([0x41, 0x49, 0x02]));
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * How this Linux copy was installed: "appimage" (it runs from an .AppImage file), "deb" (the package's folder
+ * under /opt), "tar" (an unpacked archive anywhere else) or "" (a dev run, or not Linux).
+ */
+function linuxPackage({ platform = process.platform, packaged, env = process.env, execPath = process.execPath }) {
+  if (platform !== "linux" || !packaged) return "";
+  if (env.APPIMAGE && path.posix.isAbsolute(env.APPIMAGE)) return "appimage";
+  return execPath.startsWith("/opt/") ? "deb" : "tar";
+}
+
 /** The commit/branch/repo this app was built from: build-info.json, else git in the source tree. */
 function buildInfo({ dir, readFile = fs.readFileSync, git = () => "" }) {
   let info = {};
@@ -82,11 +139,13 @@ function buildInfo({ dir, readFile = fs.readFileSync, git = () => "" }) {
   };
 }
 
-/** The installer asset for this platform in a release's asset list, or null. */
-function installerAsset(assets, platform, arch = "x64") {
+/** The installer asset for this platform (Linux: for this kind of install, see linuxPackage) in a release's asset list, or null. */
+function installerAsset(assets, platform, arch = "x64", pkg = "") {
   const list = (Array.isArray(assets) ? assets : []).filter(a => /^[A-Za-z0-9][A-Za-z0-9._-]{0,180}$/.test(a.name));
   if (platform === "win32" && arch === "x64") return list.find((a) => /-Setup\.exe$/i.test(a.name)) || null;
   if (platform === "darwin" && ["arm64", "x64"].includes(arch)) return list.find((a) => new RegExp(`-mac-${arch === "arm64" ? "arm64" : "x64"}\\.zip$`, "i").test(a.name)) || null;
+  const kind = platform === "linux" && Object.hasOwn(LINUX_ASSET, pkg) ? LINUX_ASSET[pkg] : null;
+  if (kind && Object.hasOwn(kind, arch) && arch !== "ext") return list.find((a) => a.name.endsWith(`-linux-${kind[arch]}.${kind.ext}`)) || null;
   return null;
 }
 
@@ -108,6 +167,8 @@ class UpdateChecker {
    * @param {() => Promise<string>} o.token  a GitHub token or "" (see the header)
    * @param {(url: string, opts: object) => Promise<Response>} o.fetch
    * @param {string} o.platform      process.platform
+   * @param {string} [o.linuxPackage]  Linux: "appimage" | "deb" | "tar" | "" (linuxPackage())
+   * @param {string} [o.appImage]    Linux: the running .AppImage file (the APPIMAGE variable)
    * @param {string} o.workDir       where downloads and per-attempt source clones live (<userData>)
    * @param {(cmd: string, args: string[], opts: object) => Promise<{code: number, out: string}>} o.run
    * @param {(cmd: string) => Promise<boolean>} o.has  whether a command (git, npm) is available
@@ -178,7 +239,7 @@ class UpdateChecker {
   }
 
   _releaseView(rel, channel) {
-    const asset = installerAsset(rel.assets, this.platform, this.arch);
+    const asset = installerAsset(rel.assets, this.platform, this.arch, this.linuxPackage);
     const sums = (Array.isArray(rel.assets) ? rel.assets : []).find(a => a.name === "SHA256SUMS.txt");
     return { id: rel.id, tag: rel.tag_name, url: `https://github.com/${this._repo()}/releases/tag/${rel.tag_name}`,
       newer: channel === "test" ? rel.tag_name !== this.info.releaseTag : newer(rel.tag_name, this.version),
@@ -248,10 +309,13 @@ class UpdateChecker {
       const testAhead = base.channel === "test" && out.behind > 0;
       const candidate = !testAhead && out.release && (out.release.newer || out.replaceBuild);
       const sourceCandidate = !out.replaceBuild && !candidate && isSha(out.head) && out.behind > 0 && !out.ahead;
+      // a source build ends in something this copy can swap in: the NSIS setup, the .app, or (Linux) the AppImage file
       const supported = (this.platform === "win32" && this.arch === "x64") ||
-        (this.platform === "darwin" && ["arm64", "x64"].includes(this.arch) && !!this.appBundle);
+        (this.platform === "darwin" && ["arm64", "x64"].includes(this.arch) && !!this.appBundle) ||
+        (this.platform === "linux" && ["arm64", "x64"].includes(this.arch) && this.linuxPackage === "appimage" && !!this.appImage);
+      const packageManaged = this.platform === "linux" && ["deb", "tar"].includes(this.linuxPackage);
       if (sourceCandidate) {
-        out.unavailable = this.installSupported === false ? "updates.isolatedInstall" : !supported ? "updates.noAsset" :
+        out.unavailable = this.installSupported === false ? "updates.isolatedInstall" : packageManaged ? "updates.manual" : !supported ? "updates.noAsset" :
           !this._fromSource() ? "updates.sourceDisabled" : !(await this.has("git")) || !(await this.has("npm")) ? "updates.sourceTools" : "";
       }
       out.canBuild = !!sourceCandidate && !out.unavailable;
@@ -297,7 +361,7 @@ class UpdateChecker {
     this.progress({ phase: "download", text: st.release.asset });
     const rel = await (await this._get(`${API}/repos/${repo}/releases/${st.release.id}`)).json();
     if (!validRelease(rel, st.channel) || this._releaseView(rel, st.channel).fingerprint !== st.release.fingerprint) throw new Error("updates.changed");
-    const asset = installerAsset(rel.assets, this.platform, this.arch);
+    const asset = installerAsset(rel.assets, this.platform, this.arch, this.linuxPackage);
     const sums = (rel.assets || []).find((a) => a.name === "SHA256SUMS.txt");
     if (!asset) throw new Error("updates.nothing");
     const dir = path.join(this.workDir, "update-download");
@@ -343,8 +407,15 @@ class UpdateChecker {
     await step("deps", "npm", ["ci", "--no-audit", "--no-fund"], app);
     const dist = path.join(app, "dist");
     fs.rmSync(dist, { recursive: true, force: true }); // never pick up an installer from an earlier build
-    await step("build", "npm", ["run", this.platform === "win32" ? "dist:win" : "dist"], app);
+    // Linux builds only what this copy can swap in: one AppImage for this architecture
+    await step("build", "npm", ["run", this.platform === "win32" ? "dist:win" : this.platform === "linux" ? "dist:appimage" : "dist"], app);
     await this._validateBuild(st);
+    if (this.platform === "linux") {
+      const built = fs.readdirSync(dist).filter((n) => n.endsWith(`-linux-${LINUX_ASSET.appimage[this.arch]}.AppImage`)).map((n) => path.join(dist, n))
+        .sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)[0];
+      if (!built) throw Object.assign(new Error("updates.buildFailed"), { detail: "no AppImage in dist/" });
+      return this._launch(built, st);
+    }
     if (this.platform === "darwin") {
       // electron-builder: dist/mac (x64, the default arch) and dist/mac-arm64
       const built = path.join(dist, this.arch === "arm64" ? "mac-arm64" : "mac", APP_NAME);
@@ -361,6 +432,7 @@ class UpdateChecker {
   async _launch(file, st) {
     if (st) this._assertTarget(st);
     if (this.platform === "darwin") return this._macSwap(file, st);
+    if (this.platform === "linux") return this._linuxSwap(file, st);
     if (this.platform !== "win32") throw Object.assign(new Error("updates.manual"), { file });
     this.progress({ phase: "install", text: path.basename(file) });
     const result = await this.run(file, ["/S", "--force-run"], { detached: true });
@@ -417,6 +489,45 @@ Object.assign(UpdateChecker.prototype, {
     }
     return target;
   },
+
+  /** Linux: an AppImage replaces its own file through the swap helper; a deb or tar.gz is handed over (see the header). */
+  async _linuxSwap(file, st) {
+    const kind = this.linuxPackage;
+    if (kind === "deb" || kind === "tar") throw Object.assign(new Error(kind === "deb" ? "updates.manualDeb" : "updates.manualTar"), { file });
+    const manual = Object.assign(new Error("updates.manualAppImage"), { file });
+    const target = this.appImage;
+    if (kind !== "appimage" || !target || !path.isAbsolute(target)) throw Object.assign(new Error("updates.manual"), { file });
+    if (!isAppImage(file)) throw Object.assign(new Error("updates.badBundle"), { detail: path.basename(file) });
+    const dir = path.dirname(target);
+    try {
+      // the folder (to move files in it) and the running file itself: a read-only mount or another user's file stays
+      fs.accessSync(dir, fs.constants.W_OK);
+      if (!fs.statSync(target).isFile()) throw new Error("not a file");
+    } catch {
+      throw manual; // never ask for a password
+    }
+    const staged = path.join(dir, `.${path.basename(target)}.update`);
+    this.progress({ phase: "install", text: path.basename(target) });
+    try {
+      fs.rmSync(staged, { force: true });
+      fs.copyFileSync(file, staged);
+      fs.chmodSync(staged, 0o755);
+      if (st?.action === "build") await this._validateBuild(st);
+      else if (st) this._assertTarget(st);
+    } catch (e) {
+      fs.rmSync(staged, { force: true });
+      if (/^updates\./.test(e.message)) throw e;
+      throw manual; // no room, or the folder changed under us
+    }
+    const script = path.join(this.workDir, "update-swap.sh");
+    fs.writeFileSync(script, LINUX_SWAP_SH, { mode: 0o700 });
+    const r = await this.run("/bin/sh", [script, String(this.pid || process.pid), target, staged], { detached: true });
+    if (r.code !== 0) {
+      fs.rmSync(staged, { force: true });
+      throw Object.assign(new Error("updates.failed"), { detail: r.out });
+    }
+    return target;
+  },
 });
 
-module.exports = { UpdateChecker, SWAP_SH, BUNDLE_ID, buildInfo, installerAsset, sumFor, REPO_RE, CANONICAL_REPO, TEST_BRANCH, TEST_TAG, STABLE_TAG, channelOf };
+module.exports = { UpdateChecker, SWAP_SH, LINUX_SWAP_SH, BUNDLE_ID, linuxPackage, isAppImage, buildInfo, installerAsset, sumFor, REPO_RE, CANONICAL_REPO, TEST_BRANCH, TEST_TAG, STABLE_TAG, channelOf };

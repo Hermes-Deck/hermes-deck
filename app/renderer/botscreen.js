@@ -749,7 +749,7 @@ window.DeckBotScreen = function DeckBotScreen(ctx) {
       const label = inst.phase === "download" ? i18nText("U0793", { pct: pct }) : inst.phase === "verify" ? i18nText("U0794") : i18nText("U0795");
       rows.push(h("div", { class: "bs-progress" }, h("span", { class: "bar" }, h("i", { style: { width: `${inst.phase === "download" ? pct : 100}%` } })), h("span", { class: "small" }, label)));
     } else if (d.status === "installed") {
-      rows.push(h("p", { class: "small bs-ok" }, i18nNode("U0796", { v: d.version || "", v2: d.source === "system" ? i18nText("A0344") : "" })));
+      rows.push(h("p", { class: "small bs-ok" }, st.platform === "linux" ? i18nNode("cua.installedChecksum", { v: d.version || "" }) : i18nNode("U0796", { v: d.version || "", v2: d.source === "system" ? i18nText("A0344") : "" })));
       if (st.platform === "darwin")
         rows.push(
           h(
