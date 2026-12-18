@@ -607,15 +607,31 @@ test("sendFile: topic and reply targets follow send() (top_msg_id inside a topic
   assert.equal(client.calls.length, 4);
 });
 
-test("upload cancel: teleproto 1.229.1 stops after the current part once isCanceled is set", async () => {
+test("upload cancel: teleproto stops after the current part once isCanceled is set", async () => {
   let saved = 0;
   const client = {
     session: { dcId: 2 },
-    _media: {
-      opts: { upload: { maxSessions: 1, maxWindow: 1 } }, // one part in flight at a time
-      async savePart() {
+    _files: {
+      maxPartSize: 128 * 1024,
+      async maxUploadParts() {
+        return 4000;
+      },
+      manager() {
+        return {
+          register(consumer) {
+            queueMicrotask(() => {
+              consumer.resource.limit = 8 * 1024 * 1024;
+              consumer.onResources();
+            });
+          },
+          unregister() {},
+          update() {},
+        };
+      },
+      async run(kind, dcId, build, signal) {
         saved++;
         await new Promise((r) => setImmediate(r));
+        return true;
       },
     },
   };
@@ -624,7 +640,7 @@ test("upload cancel: teleproto 1.229.1 stops after the current part once isCance
     if (p > 0) progress.isCanceled = true;
   };
   progress.isCanceled = false;
-  const err = await uploadFile(client, { file: new CustomFile("big.bin", size, "", Buffer.alloc(size)), onProgress: progress }).catch((e) => e);
+  const err = await uploadFile(client, { file: new CustomFile("big.bin", size, "", Buffer.alloc(size)), onProgress: progress, workers: 1 }).catch((e) => e);
   assert.ok(err instanceof Error);
   assert.equal(err.message, "USER_CANCELED");
   assert.equal(uploadError(err), "Gönderim iptal edildi.");
