@@ -25,7 +25,7 @@
   "dependencies": {
     "libsodium-wrappers": "0.8.4",
     "teleproto": "1.236.0",
-    "ws": "^8.23.2"
+    "ws": "^8.23.4"
   },
   "devDependencies": {
     "@fontsource-variable/newsreader": "^5.3.0",
